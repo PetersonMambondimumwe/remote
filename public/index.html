@@ -374,9 +374,10 @@
           </div>
         </div>
 
-        <!-- Manual Add by IP -->
+        <!-- Manual Add / Edit by IP -->
         <form class="sheet-section" id="add-tv-form">
-          <h3>Add TV Manually by IP</h3>
+          <h3 id="add-tv-form-title">Add TV Manually by IP</h3>
+          <input type="hidden" id="input-tv-id" value="" />
           <div class="form-grid">
             <div class="form-field">
               <label for="input-tv-ip" class="field-label">TV IP Address</label>
@@ -402,8 +403,9 @@
             </div>
 
             <div class="form-field">
-              <label for="input-tv-mac" class="field-label">MAC Address (optional, for Wake-on-LAN)</label>
+              <label for="input-tv-mac" class="field-label">MAC Address (auto-detected when TV is ON, needed for Wake)</label>
               <input type="text" id="input-tv-mac" class="text-input" placeholder="AA:BB:CC:DD:EE:FF" />
+              <span class="field-hint">To wake TV from standby, enable Settings → Network → Wake on Wireless Network (or Wake on LAN) on your Hisense TV.</span>
             </div>
           </div>
 

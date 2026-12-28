@@ -5,10 +5,23 @@ import { fileURLToPath } from 'node:url';
 import mqtt from 'mqtt';
 import { VIDAA_KEY_MAP, DEFAULT_APPS, DEFAULT_SOURCES } from './keys.js';
 import { probeTlsPort } from '../discovery.js';
-import { sendWakeOnLan } from '../wol.js';
+import { sendWakeOnLan, lookupMacForIp } from '../wol.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CERTS_DIR = path.resolve(__dirname, '..', '..', 'certs');
+
+function isStandbyNetworkError(err) {
+  const msg = String(err?.message || err || '').toLowerCase();
+  return (
+    msg.includes('connack timeout') ||
+    msg.includes('etimedout') ||
+    msg.includes('ehostunreach') ||
+    msg.includes('econnreset') ||
+    msg.includes('econnrefused') ||
+    msg.includes('socket hang up') ||
+    msg.includes('connection closed')
+  );
+}
 
 /**
  * Hisense VIDAA OS Driver (MQTT over TLS / TCP on port 36669).
@@ -21,6 +34,10 @@ export class VidaaDriver extends EventEmitter {
     this.clientId = tvConfig.vidaaClientId || 'HisenseWebRemote$normal';
     this.disposed = false;
     this.pollTimer = null;
+    this.wakeReconnectTimer = null;
+    this.hasEverConnected = false;
+    this.expectingStandby = false;
+    this.lastProtocolLabel = 'VIDAA OS (MQTT :36669)';
 
     this.state = {
       connected: false,
@@ -37,7 +54,7 @@ export class VidaaDriver extends EventEmitter {
       sources: [...DEFAULT_SOURCES],
       apps: DEFAULT_APPS.map(({ id, name }) => ({ id, name })),
       error: null,
-      protocolNote: 'VIDAA OS (MQTT :36669)',
+      protocolNote: this.lastProtocolLabel,
     };
   }
 
@@ -79,6 +96,16 @@ export class VidaaDriver extends EventEmitter {
     return null;
   }
 
+  async _ensureMacDetected() {
+    if (this.tv.mac) return this.tv.mac;
+    const detected = await lookupMacForIp(this.tv.ip);
+    if (detected) {
+      this.tv.mac = detected;
+      this.emit('credentials_updated', { mac: detected });
+    }
+    return this.tv.mac || null;
+  }
+
   async connect() {
     this.disposed = false;
     this.disconnect(false);
@@ -106,7 +133,7 @@ export class VidaaDriver extends EventEmitter {
       password: this.tv.vidaaPassword || 'multimqttservice',
       clean: true,
       connectTimeout: 7000,
-      reconnectPeriod: 5000,
+      reconnectPeriod: 6000,
       keepalive: 30,
       protocolVersion: 4,
       ...(useTls
@@ -117,8 +144,9 @@ export class VidaaDriver extends EventEmitter {
         : {}),
     };
 
+    this.lastProtocolLabel = `VIDAA OS (${useTls ? 'MQTTS' : 'MQTT'} :${port}${certs ? ' + mTLS cert' : ''})`;
     this._updateState({
-      protocolNote: `VIDAA OS (${useTls ? 'MQTTS' : 'MQTT'} :${port}${certs ? ' + mTLS cert' : ''})`,
+      protocolNote: this.lastProtocolLabel,
     });
 
     const client = mqtt.connect(url, options);
@@ -126,11 +154,18 @@ export class VidaaDriver extends EventEmitter {
 
     client.on('connect', () => {
       if (this.disposed) return;
+      this.hasEverConnected = true;
+      this.expectingStandby = false;
       this._updateState({
         connected: true,
         connecting: false,
+        powered: true,
         error: null,
+        protocolNote: this.lastProtocolLabel,
       });
+
+      // Automatically capture the TV's MAC address while it is awake for Wake-on-LAN
+      this._ensureMacDetected().catch(() => {});
 
       const topics = [
         '/remoteapp/mobile/broadcast/#',
@@ -153,12 +188,33 @@ export class VidaaDriver extends EventEmitter {
 
     client.on('error', (err) => {
       if (this.disposed) return;
+      const msg = String(err?.message || err || '');
+
+      if (isStandbyNetworkError(err)) {
+        if (this.expectingStandby || this.hasEverConnected || !this.state.powered) {
+          this._updateState({
+            connected: false,
+            connecting: false,
+            powered: false,
+            error: null,
+            protocolNote: 'VIDAA OS · Standby (tap WAKE or Power)',
+          });
+          return;
+        }
+        this._updateState({
+          connected: false,
+          connecting: false,
+          powered: false,
+          error:
+            'TV is not responding on port 36669 (standby or unreachable). If the TV is off, tap WAKE or turn it on first.',
+        });
+        return;
+      }
+
       const hint =
-        err.message?.includes('ECONNREFUSED')
-          ? 'TV refused connection on port 36669. Make sure TV is ON and on the same Wi-Fi.'
-          : err.message?.includes('alert') || err.message?.includes('SSL') || err.message?.includes('TLS')
-            ? 'TLS handshake rejected. Newer VIDAA U4/U6+ TVs may require uploading a client certificate in TV settings.'
-            : err.message;
+        msg.includes('alert') || msg.includes('SSL') || msg.includes('TLS')
+          ? 'TLS handshake rejected. Newer VIDAA U4/U6+ TVs may require uploading a client certificate in TV settings.'
+          : msg;
       this._updateState({
         connecting: false,
         error: hint,
@@ -168,7 +224,17 @@ export class VidaaDriver extends EventEmitter {
     client.on('close', () => {
       if (this.disposed) return;
       this._stopPolling();
-      this._updateState({ connected: false, connecting: false });
+      if (this.expectingStandby || !this.state.powered) {
+        this._updateState({
+          connected: false,
+          connecting: false,
+          powered: false,
+          error: null,
+          protocolNote: 'VIDAA OS · Standby (tap WAKE or Power)',
+        });
+      } else {
+        this._updateState({ connected: false, connecting: false });
+      }
     });
 
     client.on('offline', () => {
@@ -265,6 +331,9 @@ export class VidaaDriver extends EventEmitter {
     if (topic.endsWith('/ui_service/state')) {
       if (data && typeof data === 'object') {
         const isFakeSleep = data.statetype === 'fake_sleep_0' || data.statetype === 'off';
+        if (isFakeSleep) {
+          this.expectingStandby = true;
+        }
         const appName = data.name || data.appname || '';
         const sourceName = data.sourcename || data.displayname || data.sourceid || '';
         this._updateState({
@@ -305,7 +374,7 @@ export class VidaaDriver extends EventEmitter {
 
   _publish(topic, payload) {
     if (!this.client || !this.client.connected) {
-      throw new Error('TV is not connected');
+      throw new Error('TV is in standby or offline. Tap WAKE to turn it on.');
     }
     const message = typeof payload === 'string' ? payload : JSON.stringify(payload);
     this.client.publish(topic, message);
@@ -326,9 +395,33 @@ export class VidaaDriver extends EventEmitter {
     if (!mapped) {
       throw new Error(`Unsupported VIDAA key: ${key}`);
     }
-    if (key === 'power' && !this.state.connected && this.tv.mac) {
-      return this.wake();
+
+    if (key === 'power') {
+      // If TV is asleep / disconnected, wake it via Wake-on-LAN instead of failing with MQTT timeout
+      if (!this.client?.connected) {
+        return this.wake();
+      }
+      if (!this.state.powered) {
+        // TV is in fake_sleep_0 (MQTT still alive): send KEY_POWER and WoL if MAC is known
+        this.expectingStandby = false;
+        this._publish(`/remoteapp/tv/remote_service/${this.clientId}/actions/sendkey`, mapped);
+        if (this.tv.mac) {
+          sendWakeOnLan(this.tv.mac, { ip: this.tv.ip, count: 3, intervalMs: 120 }).catch(() => {});
+        }
+        return;
+      }
+
+      // Turning TV OFF -> enter standby gracefully so connack timeout won't show as an error
+      this.expectingStandby = true;
+      this._publish(`/remoteapp/tv/remote_service/${this.clientId}/actions/sendkey`, mapped);
+      this._updateState({
+        powered: false,
+        error: null,
+        protocolNote: 'VIDAA OS · Entering standby...',
+      });
+      return;
     }
+
     this._publish(`/remoteapp/tv/remote_service/${this.clientId}/actions/sendkey`, mapped);
   }
 
@@ -375,20 +468,57 @@ export class VidaaDriver extends EventEmitter {
   async sendText(text) {
     const str = String(text || '');
     if (!str) return;
-    // VIDAA supports sendkey/text on some firmwares via ui_service/actions/sendtext
     this._publish(`/remoteapp/tv/ui_service/${this.clientId}/actions/sendtext`, str);
   }
 
   async wake() {
-    if (!this.tv.mac) {
-      throw new Error('Add your TV MAC address in TV settings to wake it from standby via Wake-on-LAN.');
+    const mac = await this._ensureMacDetected();
+    if (!mac) {
+      throw new Error(
+        'TV MAC address is needed to wake from standby. Edit your TV to add its Wi-Fi MAC (on TV: Settings → Network → Network Information) and enable "Wake on Wireless Network".'
+      );
     }
-    return sendWakeOnLan(this.tv.mac);
+
+    this.expectingStandby = false;
+    this._updateState({
+      connecting: true,
+      error: null,
+      protocolNote: `Waking TV via Wi-Fi (${mac})...`,
+    });
+
+    const result = await sendWakeOnLan(mac, {
+      ip: this.tv.ip,
+      count: 5,
+      intervalMs: 150,
+    });
+
+    // If TV was in fake sleep with MQTT still open, also nudge KEY_POWER
+    if (this.client?.connected && !this.state.powered) {
+      try {
+        this._publish(`/remoteapp/tv/remote_service/${this.clientId}/actions/sendkey`, 'KEY_POWER');
+      } catch {
+        // ignore
+      }
+    }
+
+    // Re-initiate a clean connection after a brief delay so TLS/plain auto-detect runs once TV boots
+    clearTimeout(this.wakeReconnectTimer);
+    if (!this.client?.connected) {
+      this.wakeReconnectTimer = setTimeout(() => {
+        if (!this.disposed && !this.client?.connected) {
+          this.connect().catch(() => {});
+        }
+      }, 3000);
+    }
+
+    return result;
   }
 
   disconnect(markDisposed = true) {
     if (markDisposed) this.disposed = true;
     this._stopPolling();
+    clearTimeout(this.wakeReconnectTimer);
+    this.wakeReconnectTimer = null;
     if (this.client) {
       try {
         this.client.end(true);

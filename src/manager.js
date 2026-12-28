@@ -3,7 +3,7 @@ import { ConfigStore } from './store.js';
 import { VidaaDriver } from './drivers/vidaa.js';
 import { AndroidTvDriver } from './drivers/androidtv.js';
 import { DemoTvDriver } from './drivers/demo.js';
-import { sendWakeOnLan, normalizeMac } from './wol.js';
+import { sendWakeOnLan, normalizeMac, lookupMacForIp } from './wol.js';
 import { probeHost } from './discovery.js';
 
 function createDriver(tvConfig) {
@@ -63,6 +63,7 @@ export class TvManager extends EventEmitter {
   async addOrUpdateTv(input) {
     let platform = input.platform || 'auto';
     let ip = (input.ip || '').trim();
+    let detectedMac = null;
 
     if (platform === 'demo') {
       ip = ip || '127.0.0.1';
@@ -73,20 +74,27 @@ export class TvManager extends EventEmitter {
       if (platform === 'auto') {
         const probe = await probeHost(ip, 1500);
         platform = probe.detectedPlatform || 'vidaa';
+        detectedMac = probe.mac || null;
       }
     }
 
-    const mac = input.mac ? normalizeMac(input.mac) : '';
+    let mac = input.mac ? normalizeMac(input.mac) : '';
     if (input.mac && !mac) {
       throw new Error('Invalid MAC address format. Expected AA:BB:CC:DD:EE:FF');
     }
+    if (!mac && platform !== 'demo') {
+      mac = detectedMac || (await lookupMacForIp(ip)) || '';
+    }
+
+    const existing = input.id ? this.store.getTv(input.id) : this.store.getTvByIp(ip);
+    const finalMac = mac || existing?.mac || '';
 
     const saved = this.store.upsertTv({
       id: input.id,
       name: input.name?.trim() || undefined,
       ip,
       platform,
-      mac: input.mac !== undefined ? mac || '' : undefined,
+      mac: finalMac,
       port: input.port ? Number(input.port) : platform === 'androidtv' ? 6466 : 36669,
       tls: input.tls || 'auto',
       vidaaClientId: input.vidaaClientId?.trim() || undefined,
@@ -191,13 +199,23 @@ export class TvManager extends EventEmitter {
   async wakeTv(id = this.activeTvId) {
     const tv = id ? this.store.getTv(id) : null;
     if (!tv) throw new Error('No TV selected');
-    if (tv.platform === 'demo' && this.driver) {
+    if (this.driver && id === this.activeTvId && typeof this.driver.wake === 'function') {
       return this.driver.wake();
     }
-    if (!tv.mac) {
-      throw new Error('No MAC address saved for this TV. Add it in TV Settings to enable Wake-on-LAN.');
+    let mac = tv.mac;
+    if (!mac) {
+      mac = await lookupMacForIp(tv.ip);
+      if (mac) {
+        this.store.upsertTv({ id: tv.id, mac });
+        this.emit('snapshot', this.getSnapshot());
+      }
     }
-    return sendWakeOnLan(tv.mac);
+    if (!mac) {
+      throw new Error(
+        'No MAC address saved for this TV. Click Edit on your TV to add its Wi-Fi MAC (TV Settings → Network → Network Information) and enable "Wake on Wireless Network".'
+      );
+    }
+    return sendWakeOnLan(mac, { ip: tv.ip, count: 5, intervalMs: 150 });
   }
 
   shutdown() {

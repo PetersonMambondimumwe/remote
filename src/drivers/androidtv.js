@@ -9,7 +9,7 @@ import {
   DEFAULT_APPS,
   DEFAULT_SOURCES,
 } from './keys.js';
-import { sendWakeOnLan } from '../wol.js';
+import { sendWakeOnLan, lookupMacForIp } from '../wol.js';
 
 /**
  * Hisense Android TV / Google TV Driver (Android TV Remote Protocol v2 on ports 6466/6467).
@@ -90,6 +90,16 @@ export class AndroidTvDriver extends EventEmitter {
       if (cert?.cert && cert?.key) {
         this.tv.androidCert = cert;
         this.emit('credentials_updated', { androidCert: cert });
+      }
+      if (!this.tv.mac) {
+        lookupMacForIp(this.tv.ip)
+          .then((mac) => {
+            if (mac && !this.disposed) {
+              this.tv.mac = mac;
+              this.emit('credentials_updated', { mac });
+            }
+          })
+          .catch(() => {});
       }
       this._updateState({
         connected: true,
@@ -248,10 +258,18 @@ export class AndroidTvDriver extends EventEmitter {
   }
 
   async wake() {
-    if (!this.tv.mac) {
+    let mac = this.tv.mac;
+    if (!mac) {
+      mac = await lookupMacForIp(this.tv.ip);
+      if (mac) {
+        this.tv.mac = mac;
+        this.emit('credentials_updated', { mac });
+      }
+    }
+    if (!mac) {
       throw new Error('Add your TV MAC address in TV settings to wake it from standby via Wake-on-LAN.');
     }
-    return sendWakeOnLan(this.tv.mac);
+    return sendWakeOnLan(mac, { ip: this.tv.ip, count: 5, intervalMs: 150 });
   }
 
   disconnect(markDisposed = true) {

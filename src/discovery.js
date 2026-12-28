@@ -2,6 +2,7 @@ import dgram from 'node:dgram';
 import net from 'node:net';
 import tls from 'node:tls';
 import { Bonjour } from 'bonjour-service';
+import { lookupMacForIp } from './wol.js';
 
 const SSDP_ADDRESS = '239.255.255.250';
 const SSDP_PORT = 1900;
@@ -79,6 +80,8 @@ export async function probeHost(ip, timeoutMs = 1500) {
     vidaaTls = await probeTlsPort(ip, 36669, timeoutMs);
   }
 
+  const mac = await lookupMacForIp(ip);
+
   let detectedPlatform = null;
   if (androidRemoteOpen || androidPairOpen) {
     detectedPlatform = 'androidtv';
@@ -88,6 +91,7 @@ export async function probeHost(ip, timeoutMs = 1500) {
 
   return {
     ip,
+    mac,
     detectedPlatform,
     ports: {
       vidaa36669: vidaaOpen,

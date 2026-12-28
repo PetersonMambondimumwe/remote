@@ -4,15 +4,32 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { WebSocket } from 'ws';
-import { createMagicPacket, normalizeMac } from '../src/wol.js';
+import { createMagicPacket, normalizeMac, parseMacFromArpOutput } from '../src/wol.js';
 import { computeBroadcast } from '../src/network.js';
 import { VIDAA_KEY_MAP, ANDROID_KEY_MAP } from '../src/drivers/keys.js';
 import { VidaaDriver } from '../src/drivers/vidaa.js';
 import { createRemoteServer } from '../src/server.js';
 
-test('Wake-on-LAN normalizes MAC and generates valid 102-byte magic packet', () => {
+test('Wake-on-LAN normalizes MAC, parses ARP output, and generates valid 102-byte magic packet', () => {
   assert.equal(normalizeMac('aa-bb-cc-dd-ee-ff'), 'AA:BB:CC:DD:EE:FF');
+  assert.equal(normalizeMac('a:b:c:d:e:f'), '0A:0B:0C:0D:0E:0F');
   assert.equal(normalizeMac('invalid-mac'), null);
+
+  // Windows arp -a format
+  assert.equal(
+    parseMacFromArpOutput('  192.168.1.50          a4-b1-c2-d3-e4-f5     dynamic', '192.168.1.50'),
+    'A4:B1:C2:D3:E4:F5'
+  );
+  // macOS arp -n format with single-digit octets
+  assert.equal(
+    parseMacFromArpOutput('? (192.168.1.50) at a:b1:c:d3:e4:f5 on en0 ifscope [ethernet]', '192.168.1.50'),
+    '0A:B1:0C:D3:E4:F5'
+  );
+  // Linux ip neigh format
+  assert.equal(
+    parseMacFromArpOutput('192.168.1.50 dev wlan0 lladdr 11:22:33:44:55:66 REACHABLE', '192.168.1.50'),
+    '11:22:33:44:55:66'
+  );
 
   const packet = createMagicPacket('AA:BB:CC:DD:EE:FF');
   assert.equal(packet.length, 102);

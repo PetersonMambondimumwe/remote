@@ -25,6 +25,8 @@ const els = {
   pinInput: document.getElementById('input-pin-code'),
   pinError: document.getElementById('pin-error-text'),
   probeHint: document.getElementById('probe-result-hint'),
+  formTitle: document.getElementById('add-tv-form-title'),
+  inputId: document.getElementById('input-tv-id'),
   inputIp: document.getElementById('input-tv-ip'),
   inputName: document.getElementById('input-tv-name'),
   inputPlatform: document.getElementById('input-tv-platform'),
@@ -279,7 +281,8 @@ function renderSavedLists(snapshot) {
       const metaEl = document.createElement('div');
       metaEl.className = 'tv-item-meta';
       const plat = tv.platform === 'androidtv' ? 'Android/Google TV' : tv.platform === 'demo' ? 'Demo' : 'VIDAA OS';
-      metaEl.textContent = `${plat} · ${tv.ip}${isConnected ? ' · Connected' : ''}`;
+      const wolTag = tv.platform !== 'demo' ? (tv.mac ? ' · WoL ready' : ' · No MAC') : '';
+      metaEl.textContent = `${plat} · ${tv.ip}${wolTag}${isConnected ? ' · Connected' : ''}`;
       info.append(nameEl, metaEl);
 
       const actions = document.createElement('div');
@@ -303,6 +306,18 @@ function renderSavedLists(snapshot) {
           showAlert(err.message);
         }
       });
+
+      if (tv.platform !== 'demo') {
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'btn-ghost btn-compact';
+        editBtn.textContent = 'Edit';
+        editBtn.title = 'Edit TV IP / MAC address';
+        editBtn.addEventListener('click', () => {
+          openTvEditForm(tv);
+        });
+        actions.append(editBtn);
+      }
 
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
@@ -513,9 +528,18 @@ function bindRemoteButtons() {
   });
 
   // Wake-on-LAN button
-  els.btnWake.addEventListener('click', () => {
-    sendCommand({ type: 'wake' });
-    showAlert('Sent Wake-on-LAN magic packet over Wi-Fi', 'info', 2500);
+  els.btnWake.addEventListener('click', async () => {
+    haptic(15);
+    try {
+      const res = await api('/api/command', {
+        method: 'POST',
+        body: JSON.stringify({ type: 'wake' }),
+      });
+      if (res.snapshot) applySnapshot(res.snapshot);
+      showAlert('Wake-on-LAN sent over Wi-Fi — waiting for TV to turn on...', 'info', 4000);
+    } catch (err) {
+      showAlert(err.message, 'error', 7000);
+    }
   });
 
   // Volume slider
@@ -650,10 +674,40 @@ function bindKeyboardShortcuts() {
   });
 }
 
+function resetTvForm() {
+  els.formTitle.textContent = 'Add TV Manually by IP';
+  els.inputId.value = '';
+  els.inputIp.value = '';
+  els.inputName.value = '';
+  els.inputPlatform.value = 'auto';
+  els.inputMac.value = '';
+  els.inputVidaaTls.value = 'auto';
+  els.inputVidaaCert.value = '';
+  els.inputVidaaKey.value = '';
+}
+
+function openTvEditForm(tv) {
+  els.formTitle.textContent = `Edit ${tv.name}`;
+  els.inputId.value = tv.id || '';
+  els.inputIp.value = tv.ip || '';
+  els.inputName.value = tv.name || '';
+  els.inputPlatform.value = tv.platform || 'auto';
+  els.inputMac.value = tv.mac || '';
+  els.inputVidaaTls.value = tv.tls || 'auto';
+  openModal('modal-tvs');
+  setTimeout(() => els.inputMac.focus(), 80);
+}
+
 // Modal & Form Event Wiring
 function bindModalsAndForms() {
-  document.getElementById('btn-open-tvs').addEventListener('click', () => openModal('modal-tvs'));
-  document.getElementById('desktop-add-tv-btn').addEventListener('click', () => openModal('modal-tvs'));
+  document.getElementById('btn-open-tvs').addEventListener('click', () => {
+    resetTvForm();
+    openModal('modal-tvs');
+  });
+  document.getElementById('desktop-add-tv-btn').addEventListener('click', () => {
+    resetTvForm();
+    openModal('modal-tvs');
+  });
   document.getElementById('btn-open-qr').addEventListener('click', () => openModal('modal-qr'));
 
   document.querySelectorAll('[data-close-modal]').forEach((btn) => {
@@ -667,7 +721,8 @@ function bindModalsAndForms() {
   });
 
   document.getElementById('btn-scan-wifi').addEventListener('click', (e) => scanWifiTvs(e.currentTarget));
-  document.getElementById('desktop-scan-btn').addEventListener('click', (e) => {
+  document.getElementById('desktop-scan-btn').addEventListener('click', () => {
+    resetTvForm();
     openModal('modal-tvs');
     scanWifiTvs(document.getElementById('btn-scan-wifi'));
   });
@@ -691,14 +746,18 @@ function bindModalsAndForms() {
         method: 'POST',
         body: JSON.stringify({ ip }),
       });
+      if (res.mac && !els.inputMac.value.trim()) {
+        els.inputMac.value = res.mac;
+      }
+      const macNote = res.mac ? ` · MAC ${res.mac}` : '';
       if (res.detectedPlatform === 'androidtv') {
         els.inputPlatform.value = 'androidtv';
-        els.probeHint.textContent = `Detected Android TV / Google TV on ${ip} (port 6466/6467 open)`;
+        els.probeHint.textContent = `Detected Android TV / Google TV on ${ip} (port 6466/6467 open${macNote})`;
       } else if (res.detectedPlatform === 'vidaa') {
         els.inputPlatform.value = 'vidaa';
-        els.probeHint.textContent = `Detected Hisense VIDAA OS on ${ip} (port 36669 open, ${res.ports.vidaaTls ? 'TLS' : 'plain'})`;
+        els.probeHint.textContent = `Detected Hisense VIDAA OS on ${ip} (port 36669 open, ${res.ports.vidaaTls ? 'TLS' : 'plain'}${macNote})`;
       } else {
-        els.probeHint.textContent = `No remote port responded on ${ip}. Ensure TV is ON and on the same Wi-Fi.`;
+        els.probeHint.textContent = `No remote port responded on ${ip}. Ensure TV is ON and on the same Wi-Fi.${macNote}`;
       }
     } catch (err) {
       els.probeHint.textContent = err.message;
@@ -708,25 +767,31 @@ function bindModalsAndForms() {
     }
   });
 
-  // Add TV form
+  // Add / Edit TV form
   document.getElementById('add-tv-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const submitBtn = document.getElementById('btn-save-connect');
     submitBtn.disabled = true;
     submitBtn.textContent = 'Connecting...';
     try {
+      const payload = {
+        id: els.inputId.value.trim() || undefined,
+        ip: els.inputIp.value.trim(),
+        name: els.inputName.value.trim(),
+        platform: els.inputPlatform.value,
+        mac: els.inputMac.value.trim(),
+        tls: els.inputVidaaTls.value,
+        connect: true,
+      };
+      if (els.inputVidaaCert.value.trim()) {
+        payload.vidaaCertPem = els.inputVidaaCert.value.trim();
+      }
+      if (els.inputVidaaKey.value.trim()) {
+        payload.vidaaKeyPem = els.inputVidaaKey.value.trim();
+      }
       const res = await api('/api/tvs', {
         method: 'POST',
-        body: JSON.stringify({
-          ip: els.inputIp.value.trim(),
-          name: els.inputName.value.trim(),
-          platform: els.inputPlatform.value,
-          mac: els.inputMac.value.trim(),
-          tls: els.inputVidaaTls.value,
-          vidaaCertPem: els.inputVidaaCert.value.trim(),
-          vidaaKeyPem: els.inputVidaaKey.value.trim(),
-          connect: true,
-        }),
+        body: JSON.stringify(payload),
       });
       applySnapshot(res.snapshot);
       closeModal('modal-tvs');

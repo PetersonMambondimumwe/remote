@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0e1013" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="description" content="Control your Hisense VIDAA or Android/Google TV over your local Wi-Fi network from any phone or browser." />
+  <title>Hisense Wi-Fi Remote</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left / Primary Column: Physical Remote Handset -->
+    <main class="remote-stage" aria-label="Hisense TV Remote Control">
+      <div class="remote-chassis">
+        <!-- Top Brand & Connection Header -->
+        <header class="remote-header">
+          <div class="brand-lockup">
+            <span class="status-led" id="status-led" data-status="idle" aria-hidden="true"></span>
+            <div class="brand-text">
+              <h1 class="brand-title">HISENSE</h1>
+              <span class="tv-subtitle" id="header-tv-subtitle">No TV connected</span>
+            </div>
+          </div>
+
+          <div class="header-actions">
+            <button type="button" class="icon-pill" id="btn-open-tvs" title="Connect or Switch TV" aria-label="Connect or switch TV">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
+                <path d="M1.42 9a16 16 0 0 1 21.16 0"/>
+                <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
+                <line x1="12" y1="20" x2="12.01" y2="20"/>
+              </svg>
+              <span id="header-connect-label">TVs</span>
+            </button>
+            <button type="button" class="icon-pill icon-only" id="btn-open-qr" title="Open on Phone (Wi-Fi QR)" aria-label="Show phone QR code">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="7" height="7" rx="1"/>
+                <rect x="14" y="3" width="7" height="7" rx="1"/>
+                <rect x="3" y="14" width="7" height="7" rx="1"/>
+                <path d="M14 14h3v3h-3zM17 17h4v4h-4zM14 20h2"/>
+              </svg>
+            </button>
+          </div>
+        </header>
+
+        <!-- Compact Live Telemetry Strip -->
+        <section class="telemetry-strip" aria-label="TV Status">
+          <div class="telemetry-row">
+            <span class="telemetry-badge" id="telemetry-platform">STANDBY</span>
+            <span class="telemetry-source" id="telemetry-source">Tap TVs to connect on Wi-Fi</span>
+            <span class="telemetry-vol-readout" id="telemetry-vol-value">--</span>
+          </div>
+          <div class="volume-slider-wrap" id="volume-slider-wrap">
+            <input
+              type="range"
+              id="volume-slider"
+              class="volume-slider"
+              min="0"
+              max="100"
+              value="0"
+              aria-label="TV Volume"
+            />
+          </div>
+        </section>
+
+        <!-- Error / Toast Banner -->
+        <div class="inline-alert" id="inline-alert" hidden role="status" aria-live="polite"></div>
+
+        <!-- VIEW 1: PRIMARY REMOTE -->
+        <section class="remote-view active" id="view-remote" data-view="remote">
+          <!-- Top Utility Row: Power, Wake, Input, Settings -->
+          <div class="top-control-row">
+            <button type="button" class="key key-power" data-key="power" id="btn-power" aria-label="Power">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                <path d="M12 2v10"/>
+                <path d="M18.36 6.64a9 9 0 1 1-12.73 0"/>
+              </svg>
+            </button>
+            <button type="button" class="key key-sm" data-key="source" id="btn-source" aria-label="Input Source">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="4" width="20" height="16" rx="2"/>
+                <path d="M2 12h9m0 0-3-3m3 3-3 3"/>
+              </svg>
+              <span>INPUT</span>
+            </button>
+            <button type="button" class="key key-sm" id="btn-wake" aria-label="Wake TV via Wi-Fi">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+              </svg>
+              <span>WAKE</span>
+            </button>
+            <button type="button" class="key key-sm" data-key="settings" id="btn-settings" aria-label="TV Settings">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="3"/>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+              </svg>
+              <span>SETUP</span>
+            </button>
+          </div>
+
+          <!-- Precision Circular D-Pad + Corner Navigation Keys -->
+          <div class="dpad-section">
+            <button type="button" class="corner-key corner-tl" data-key="menu" id="btn-menu" aria-label="Menu">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <line x1="4" y1="7" x2="20" y2="7"/>
+                <line x1="4" y1="12" x2="20" y2="12"/>
+                <line x1="4" y1="17" x2="20" y2="17"/>
+              </svg>
+              <span>MENU</span>
+            </button>
+
+            <button type="button" class="corner-key corner-tr" data-key="home" id="btn-home" aria-label="Home">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 10.5 12 3l9 7.5"/>
+                <path d="M5 10v10h14V10"/>
+              </svg>
+              <span>HOME</span>
+            </button>
+
+            <div class="dpad-ring" role="group" aria-label="Directional Pad">
+              <button type="button" class="dpad-dir dpad-up" data-key="up" data-repeat="true" id="btn-up" aria-label="Up">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="18 15 12 9 6 15"/>
+                </svg>
+              </button>
+              <button type="button" class="dpad-dir dpad-right" data-key="right" data-repeat="true" id="btn-right" aria-label="Right">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="9 18 15 12 9 6"/>
+                </svg>
+              </button>
+              <button type="button" class="dpad-dir dpad-down" data-key="down" data-repeat="true" id="btn-down" aria-label="Down">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="6 9 12 15 18 9"/>
+                </svg>
+              </button>
+              <button type="button" class="dpad-dir dpad-left" data-key="left" data-repeat="true" id="btn-left" aria-label="Left">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="15 18 9 12 15 6"/>
+                </svg>
+              </button>
+              <button type="button" class="dpad-ok" data-key="ok" id="btn-ok" aria-label="OK / Select">
+                OK
+              </button>
+            </div>
+
+            <button type="button" class="corner-key corner-bl" data-key="back" id="btn-back" aria-label="Back">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="9 14 4 9 9 4"/>
+                <path d="M20 20v-7a4 4 0 0 0-4-4H4"/>
+              </svg>
+              <span>BACK</span>
+            </button>
+
+            <button type="button" class="corner-key corner-br" data-key="exit" id="btn-exit" aria-label="Exit">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <line x1="18" y1="6" x2="6" y2="18"/>
+                <line x1="6" y1="6" x2="18" y2="18"/>
+              </svg>
+              <span>EXIT</span>
+            </button>
+          </div>
+
+          <!-- Twin Volume & Channel Rockers + Center Quick Column -->
+          <div class="rocker-section">
+            <div class="rocker" role="group" aria-label="Volume Rocker">
+              <button type="button" class="rocker-btn" data-key="vol_up" data-repeat="true" id="btn-vol-up" aria-label="Volume Up">+</button>
+              <span class="rocker-label">VOL</span>
+              <button type="button" class="rocker-btn" data-key="vol_down" data-repeat="true" id="btn-vol-down" aria-label="Volume Down">−</button>
+            </div>
+
+            <div class="center-mini-stack">
+              <button type="button" class="key key-pill" data-key="mute" id="btn-mute" aria-label="Mute">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+                  <line x1="23" y1="9" x2="17" y2="15"/>
+                  <line x1="17" y1="9" x2="23" y2="15"/>
+                </svg>
+                <span>MUTE</span>
+              </button>
+              <button type="button" class="key key-pill" data-key="info" id="btn-info" aria-label="Info">
+                <span>INFO</span>
+              </button>
+              <button type="button" class="key key-pill" data-key="captions" id="btn-cc" aria-label="Subtitles">
+                <span>CC</span>
+              </button>
+            </div>
+
+            <div class="rocker" role="group" aria-label="Channel Rocker">
+              <button type="button" class="rocker-btn" data-key="ch_up" data-repeat="true" id="btn-ch-up" aria-label="Channel Up">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="18 15 12 9 6 15"/>
+                </svg>
+              </button>
+              <span class="rocker-label">CH</span>
+              <button type="button" class="rocker-btn" data-key="ch_down" data-repeat="true" id="btn-ch-down" aria-label="Channel Down">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="6 9 12 15 18 9"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- Media Transport Bar -->
+          <div class="media-row" role="group" aria-label="Media Playback">
+            <button type="button" class="key key-media" data-key="rewind" id="btn-rewind" aria-label="Rewind">
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M11 18V6l-8.5 6 8.5 6zm.5-6 8.5 6V6l-8.5 6z"/></svg>
+            </button>
+            <button type="button" class="key key-media key-media-primary" data-key="play_pause" id="btn-play-pause" aria-label="Play / Pause">
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5l9 7-9 7V5zm10 0h2.5v14H16V5z"/></svg>
+            </button>
+            <button type="button" class="key key-media" data-key="stop" id="btn-stop" aria-label="Stop">
+              <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
+            </button>
+            <button type="button" class="key key-media" data-key="fast_forward" id="btn-ff" aria-label="Fast Forward">
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 18l8.5-6L4 6v12zm9-12v12l8.5-6L13 6z"/></svg>
+            </button>
+          </div>
+
+          <!-- Quick Streaming Apps Row -->
+          <div class="apps-row" role="group" aria-label="Quick Launch Apps">
+            <button type="button" class="app-key app-netflix" data-app="netflix" id="btn-app-netflix">NETFLIX</button>
+            <button type="button" class="app-key app-youtube" data-app="youtube" id="btn-app-youtube">YouTube</button>
+            <button type="button" class="app-key app-prime" data-app="prime" id="btn-app-prime">prime</button>
+            <button type="button" class="app-key app-disney" data-app="disney" id="btn-app-disney">Disney+</button>
+          </div>
+        </section>
+
+        <!-- VIEW 2: TOUCHPAD & KEYBOARD -->
+        <section class="remote-view" id="view-touchpad" data-view="touchpad">
+          <div class="touchpad-surface" id="touchpad-surface" tabindex="0" aria-label="Swipe to navigate, tap to select, two-finger tap for back">
+            <div class="touchpad-crosshair" aria-hidden="true"></div>
+            <p class="touchpad-hint" id="touchpad-feedback">Swipe to move · Tap for OK · 2-finger tap for Back</p>
+          </div>
+
+          <div class="touchpad-quick-row">
+            <button type="button" class="key key-sm" data-key="back">BACK</button>
+            <button type="button" class="key key-sm" data-key="home">HOME</button>
+            <button type="button" class="key key-sm" data-key="search">SEARCH</button>
+            <button type="button" class="key key-sm" data-key="menu">MENU</button>
+          </div>
+
+          <form class="tv-keyboard-box" id="tv-keyboard-form">
+            <label for="tv-text-input" class="field-label">Send Text to TV Search Bar</label>
+            <div class="keyboard-input-row">
+              <input
+                type="text"
+                id="tv-text-input"
+                class="text-input"
+                placeholder="Type search query..."
+                autocomplete="off"
+              />
+              <button type="submit" class="btn-primary btn-compact" id="btn-send-text">Send</button>
+            </div>
+            <div class="keyboard-actions">
+              <button type="button" class="key key-sm" data-key="backspace">⌫ Delete</button>
+              <button type="button" class="key key-sm" data-key="enter">↵ Enter</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- VIEW 3: KEYPAD, SOURCES & APPS -->
+        <section class="remote-view" id="view-keypad" data-view="keypad">
+          <div class="numpad-grid" role="group" aria-label="Number Keypad">
+            <button type="button" class="key key-num" data-key="1">1</button>
+            <button type="button" class="key key-num" data-key="2">2</button>
+            <button type="button" class="key key-num" data-key="3">3</button>
+            <button type="button" class="key key-num" data-key="4">4</button>
+            <button type="button" class="key key-num" data-key="5">5</button>
+            <button type="button" class="key key-num" data-key="6">6</button>
+            <button type="button" class="key key-num" data-key="7">7</button>
+            <button type="button" class="key key-num" data-key="8">8</button>
+            <button type="button" class="key key-num" data-key="9">9</button>
+            <button type="button" class="key key-num key-num-sub" data-key="guide">GUIDE</button>
+            <button type="button" class="key key-num" data-key="0">0</button>
+            <button type="button" class="key key-num key-num-sub" data-key="sleep">SLEEP</button>
+          </div>
+
+          <div class="color-keys-row" role="group" aria-label="Color Function Keys">
+            <button type="button" class="key color-key" data-key="red" aria-label="Red"><span class="color-pip pip-red"></span></button>
+            <button type="button" class="key color-key" data-key="green" aria-label="Green"><span class="color-pip pip-green"></span></button>
+            <button type="button" class="key color-key" data-key="yellow" aria-label="Yellow"><span class="color-pip pip-yellow"></span></button>
+            <button type="button" class="key color-key" data-key="blue" aria-label="Blue"><span class="color-pip pip-blue"></span></button>
+          </div>
+
+          <div class="subpanel">
+            <div class="subpanel-title">Input Sources</div>
+            <div class="chip-grid" id="sources-grid"></div>
+          </div>
+
+          <div class="subpanel">
+            <div class="subpanel-title">Apps</div>
+            <div class="chip-grid" id="apps-grid"></div>
+          </div>
+        </section>
+
+        <!-- Bottom Ergonomic Mode Switcher -->
+        <nav class="mode-dock" aria-label="Remote Mode">
+          <button type="button" class="mode-tab active" data-target="remote" id="tab-remote">Remote</button>
+          <button type="button" class="mode-tab" data-target="touchpad" id="tab-touchpad">Touchpad</button>
+          <button type="button" class="mode-tab" data-target="keypad" id="tab-keypad">Keypad</button>
+        </nav>
+      </div>
+    </main>
+
+    <!-- Desktop Companion Column: Wi-Fi Setup & Phone QR -->
+    <aside class="companion-panel" aria-label="Wi-Fi TV Connection Panel">
+      <div class="panel-card">
+        <div class="panel-card-header">
+          <div>
+            <h2>Same Wi-Fi TVs</h2>
+            <p class="muted-text">Auto-detects Hisense VIDAA OS &amp; Android / Google TV</p>
+          </div>
+          <button type="button" class="btn-secondary btn-compact" id="desktop-scan-btn">Scan Wi-Fi</button>
+        </div>
+
+        <div id="desktop-saved-list" class="tv-list"></div>
+
+        <div class="panel-actions-row">
+          <button type="button" class="btn-primary" id="desktop-add-tv-btn">+ Add TV by IP</button>
+          <button type="button" class="btn-ghost" id="desktop-demo-btn">Try Demo TV</button>
+        </div>
+      </div>
+
+      <div class="panel-card qr-card">
+        <div class="qr-card-body">
+          <div class="qr-copy">
+            <h2>Use on Your Phone</h2>
+            <p class="muted-text">Connect your phone to the same Wi-Fi network and scan this code, or open:</p>
+            <code class="lan-url-pill" id="desktop-lan-url">Loading...</code>
+          </div>
+          <div class="qr-frame">
+            <img id="desktop-qr-img" alt="QR code to open Hisense Remote on your phone" />
+          </div>
+        </div>
+        <p class="kbd-hint">Keyboard shortcuts: Arrows = D-Pad · Enter = OK · Esc = Back · +/- = Volume · M = Mute · Space = Play/Pause</p>
+      </div>
+    </aside>
+  </div>
+
+  <!-- MODAL: TVs, Wi-Fi Discovery & Manual Setup -->
+  <div class="modal-backdrop" id="modal-tvs" hidden>
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="modal-tvs-title">
+      <div class="modal-header">
+        <h2 id="modal-tvs-title">Connect Hisense TV</h2>
+        <button type="button" class="modal-close" data-close-modal="modal-tvs" aria-label="Close">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Saved TVs -->
+        <div class="sheet-section">
+          <div class="section-row">
+            <h3>Saved TVs</h3>
+            <button type="button" class="btn-ghost btn-compact" id="modal-demo-btn">Launch Demo TV</button>
+          </div>
+          <div id="modal-saved-list" class="tv-list"></div>
+        </div>
+
+        <!-- Wi-Fi Discovery -->
+        <div class="sheet-section">
+          <div class="section-row">
+            <h3>Discover on Same Wi-Fi</h3>
+            <button type="button" class="btn-secondary btn-compact" id="btn-scan-wifi">Scan Wi-Fi</button>
+          </div>
+          <div id="discovered-list" class="tv-list">
+            <p class="empty-note">Make sure your Hisense TV is powered ON and on the same Wi-Fi network, then tap Scan Wi-Fi.</p>
+          </div>
+        </div>
+
+        <!-- Manual Add by IP -->
+        <form class="sheet-section" id="add-tv-form">
+          <h3>Add TV Manually by IP</h3>
+          <div class="form-grid">
+            <div class="form-field">
+              <label for="input-tv-ip" class="field-label">TV IP Address</label>
+              <div class="input-with-btn">
+                <input type="text" id="input-tv-ip" class="text-input" placeholder="e.g. 192.168.1.50" required />
+                <button type="button" class="btn-secondary btn-compact" id="btn-probe-ip">Detect</button>
+              </div>
+              <span class="field-hint" id="probe-result-hint">Find IP on TV: Settings → Network → Network Information</span>
+            </div>
+
+            <div class="form-field">
+              <label for="input-tv-name" class="field-label">TV Name (optional)</label>
+              <input type="text" id="input-tv-name" class="text-input" placeholder="Living Room Hisense" />
+            </div>
+
+            <div class="form-field">
+              <label for="input-tv-platform" class="field-label">TV Operating System</label>
+              <select id="input-tv-platform" class="text-input">
+                <option value="auto">Auto-Detect (VIDAA or Android/Google TV)</option>
+                <option value="vidaa">Hisense VIDAA OS (MQTT :36669)</option>
+                <option value="androidtv">Android TV / Google TV (:6466)</option>
+              </select>
+            </div>
+
+            <div class="form-field">
+              <label for="input-tv-mac" class="field-label">MAC Address (optional, for Wake-on-LAN)</label>
+              <input type="text" id="input-tv-mac" class="text-input" placeholder="AA:BB:CC:DD:EE:FF" />
+            </div>
+          </div>
+
+          <!-- Advanced VIDAA TLS / Client Cert Settings -->
+          <details class="advanced-details">
+            <summary>Advanced VIDAA TLS &amp; Client Certificate Options</summary>
+            <div class="form-grid advanced-body">
+              <div class="form-field">
+                <label for="input-vidaa-tls" class="field-label">VIDAA Encryption Mode</label>
+                <select id="input-vidaa-tls" class="text-input">
+                  <option value="auto">Auto-Detect TLS / Plain</option>
+                  <option value="tls">Force Encrypted TLS (VIDAA U4+)</option>
+                  <option value="plain">Plain Unencrypted (Older VIDAA U3)</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label for="input-vidaa-cert" class="field-label">Client Certificate PEM (optional, for VIDAA U4/U6 mTLS)</label>
+                <textarea id="input-vidaa-cert" class="text-input textarea-sm" placeholder="-----BEGIN CERTIFICATE-----&#10;..."></textarea>
+              </div>
+              <div class="form-field">
+                <label for="input-vidaa-key" class="field-label">Client Private Key PEM (optional)</label>
+                <textarea id="input-vidaa-key" class="text-input textarea-sm" placeholder="-----BEGIN PRIVATE KEY-----&#10;..."></textarea>
+              </div>
+            </div>
+          </details>
+
+          <button type="submit" class="btn-primary btn-full" id="btn-save-connect">Save &amp; Connect TV</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Phone QR Code -->
+  <div class="modal-backdrop" id="modal-qr" hidden>
+    <div class="modal-sheet modal-compact" role="dialog" aria-modal="true" aria-labelledby="modal-qr-title">
+      <div class="modal-header">
+        <h2 id="modal-qr-title">Open Remote on Your Phone</h2>
+        <button type="button" class="modal-close" data-close-modal="modal-qr" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body qr-modal-body">
+        <p class="muted-text">Make sure your phone is connected to the same Wi-Fi network as this computer and your Hisense TV.</p>
+        <div class="qr-frame qr-frame-lg">
+          <img id="modal-qr-img" alt="Scan QR code on phone" />
+        </div>
+        <code class="lan-url-pill" id="modal-lan-url">Loading...</code>
+        <p class="field-hint">Tip: On iPhone or Android, choose "Add to Home Screen" in your browser to use it like a native remote app.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: TV PIN Pairing -->
+  <div class="modal-backdrop" id="modal-pin" hidden>
+    <div class="modal-sheet modal-compact" role="dialog" aria-modal="true" aria-labelledby="modal-pin-title">
+      <div class="modal-header">
+        <h2 id="modal-pin-title">Enter TV Pairing Code</h2>
+        <button type="button" class="modal-close" data-close-modal="modal-pin" aria-label="Close">✕</button>
+      </div>
+      <form class="modal-body" id="pin-form">
+        <p class="muted-text" id="pin-modal-hint">Enter the pairing code displayed on your Hisense TV screen.</p>
+        <input
+          type="text"
+          id="input-pin-code"
+          class="pin-input"
+          placeholder="0000"
+          maxlength="8"
+          autocomplete="off"
+          required
+        />
+        <p class="error-text" id="pin-error-text" hidden></p>
+        <button type="submit" class="btn-primary btn-full" id="btn-submit-pin">Pair Remote</button>
+      </form>
+    </div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

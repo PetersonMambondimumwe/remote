@@ -1,0 +1,8 @@
+node_modules/
+data/
+certs/*.crt
+certs/*.pem
+certs/*.key
+certs/*.p12
+.DS_Store
+*.log

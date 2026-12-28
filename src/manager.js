@@ -1,0 +1,206 @@
+import EventEmitter from 'node:events';
+import { ConfigStore } from './store.js';
+import { VidaaDriver } from './drivers/vidaa.js';
+import { AndroidTvDriver } from './drivers/androidtv.js';
+import { DemoTvDriver } from './drivers/demo.js';
+import { sendWakeOnLan, normalizeMac } from './wol.js';
+import { probeHost } from './discovery.js';
+
+function createDriver(tvConfig) {
+  switch (tvConfig.platform) {
+    case 'androidtv':
+      return new AndroidTvDriver(tvConfig);
+    case 'demo':
+      return new DemoTvDriver(tvConfig);
+    case 'vidaa':
+    default:
+      return new VidaaDriver(tvConfig);
+  }
+}
+
+export class TvManager extends EventEmitter {
+  constructor(storePath) {
+    super();
+    this.store = new ConfigStore(storePath);
+    this.driver = null;
+    this.activeTvId = this.store.getActiveTvId();
+  }
+
+  async init() {
+    if (this.activeTvId && this.store.getTv(this.activeTvId)) {
+      await this.connectTv(this.activeTvId).catch(() => {});
+    }
+  }
+
+  getSnapshot() {
+    const activeTv = this.activeTvId ? this.store.getTv(this.activeTvId) : null;
+    return {
+      tvs: this.store.listTvs(),
+      activeTvId: this.activeTvId,
+      activeTv: activeTv ? this.store._sanitizeForClient(activeTv) : null,
+      state: this.driver
+        ? this.driver.getState()
+        : {
+            connected: false,
+            connecting: false,
+            pairing: false,
+            pairingFormat: '4-digit',
+            pairingHint: '',
+            powered: false,
+            volume: null,
+            maxVolume: 100,
+            muted: false,
+            currentApp: '',
+            currentSource: '',
+            sources: [],
+            apps: [],
+            error: null,
+            protocolNote: 'No TV selected',
+          },
+    };
+  }
+
+  async addOrUpdateTv(input) {
+    let platform = input.platform || 'auto';
+    let ip = (input.ip || '').trim();
+
+    if (platform === 'demo') {
+      ip = ip || '127.0.0.1';
+    } else {
+      if (!ip) {
+        throw new Error('TV IP address is required');
+      }
+      if (platform === 'auto') {
+        const probe = await probeHost(ip, 1500);
+        platform = probe.detectedPlatform || 'vidaa';
+      }
+    }
+
+    const mac = input.mac ? normalizeMac(input.mac) : '';
+    if (input.mac && !mac) {
+      throw new Error('Invalid MAC address format. Expected AA:BB:CC:DD:EE:FF');
+    }
+
+    const saved = this.store.upsertTv({
+      id: input.id,
+      name: input.name?.trim() || undefined,
+      ip,
+      platform,
+      mac: input.mac !== undefined ? mac || '' : undefined,
+      port: input.port ? Number(input.port) : platform === 'androidtv' ? 6466 : 36669,
+      tls: input.tls || 'auto',
+      vidaaClientId: input.vidaaClientId?.trim() || undefined,
+      vidaaCertPem: input.vidaaCertPem !== undefined ? input.vidaaCertPem : undefined,
+      vidaaKeyPem: input.vidaaKeyPem !== undefined ? input.vidaaKeyPem : undefined,
+    });
+
+    this.emit('snapshot', this.getSnapshot());
+    return this.store._sanitizeForClient(saved);
+  }
+
+  removeTv(id) {
+    if (this.activeTvId === id) {
+      this.disconnectTv();
+    }
+    const removed = this.store.removeTv(id);
+    this.activeTvId = this.store.getActiveTvId();
+    this.emit('snapshot', this.getSnapshot());
+    return removed;
+  }
+
+  async connectTv(id) {
+    const tv = this.store.getTv(id);
+    if (!tv) {
+      throw new Error('Saved TV not found');
+    }
+
+    this._disposeDriver();
+
+    this.activeTvId = tv.id;
+    this.store.setActiveTvId(tv.id);
+
+    const driver = createDriver(tv);
+    this.driver = driver;
+
+    driver.on('state', () => {
+      this.emit('snapshot', this.getSnapshot());
+    });
+
+    driver.on('pairing_required', (info) => {
+      this.emit('pairing_required', { tvId: tv.id, ...info });
+    });
+
+    driver.on('credentials_updated', (creds) => {
+      this.store.upsertTv({ id: tv.id, ...creds });
+      this.emit('snapshot', this.getSnapshot());
+    });
+
+    this.emit('snapshot', this.getSnapshot());
+    await driver.connect();
+    this.emit('snapshot', this.getSnapshot());
+    return this.getSnapshot();
+  }
+
+  disconnectTv() {
+    this._disposeDriver();
+    this.emit('snapshot', this.getSnapshot());
+  }
+
+  _disposeDriver() {
+    if (this.driver) {
+      try {
+        this.driver.removeAllListeners();
+        this.driver.disconnect();
+      } catch {
+        // ignore
+      }
+      this.driver = null;
+    }
+  }
+
+  async submitPin(pin) {
+    if (!this.driver) throw new Error('No active TV connection');
+    await this.driver.submitPin(pin);
+  }
+
+  async sendKey(key, direction = 'short') {
+    if (!this.driver) throw new Error('No TV connected. Select or add a TV first.');
+    await this.driver.sendKey(key, direction);
+  }
+
+  async setVolume(level) {
+    if (!this.driver) throw new Error('No TV connected.');
+    await this.driver.setVolume(level);
+  }
+
+  async setSource(source) {
+    if (!this.driver) throw new Error('No TV connected.');
+    await this.driver.setSource(source);
+  }
+
+  async launchApp(app) {
+    if (!this.driver) throw new Error('No TV connected.');
+    await this.driver.launchApp(app);
+  }
+
+  async sendText(text) {
+    if (!this.driver) throw new Error('No TV connected.');
+    await this.driver.sendText(text);
+  }
+
+  async wakeTv(id = this.activeTvId) {
+    const tv = id ? this.store.getTv(id) : null;
+    if (!tv) throw new Error('No TV selected');
+    if (tv.platform === 'demo' && this.driver) {
+      return this.driver.wake();
+    }
+    if (!tv.mac) {
+      throw new Error('No MAC address saved for this TV. Add it in TV Settings to enable Wake-on-LAN.');
+    }
+    return sendWakeOnLan(tv.mac);
+  }
+
+  shutdown() {
+    this._disposeDriver();
+  }
+}

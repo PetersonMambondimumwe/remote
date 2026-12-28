@@ -1,0 +1,771 @@
+const els = {
+  statusLed: document.getElementById('status-led'),
+  headerSubtitle: document.getElementById('header-tv-subtitle'),
+  headerConnectLabel: document.getElementById('header-connect-label'),
+  telemetryPlatform: document.getElementById('telemetry-platform'),
+  telemetrySource: document.getElementById('telemetry-source'),
+  telemetryVolValue: document.getElementById('telemetry-vol-value'),
+  volumeSlider: document.getElementById('volume-slider'),
+  inlineAlert: document.getElementById('inline-alert'),
+  btnMute: document.getElementById('btn-mute'),
+  btnWake: document.getElementById('btn-wake'),
+  sourcesGrid: document.getElementById('sources-grid'),
+  appsGrid: document.getElementById('apps-grid'),
+  desktopSavedList: document.getElementById('desktop-saved-list'),
+  modalSavedList: document.getElementById('modal-saved-list'),
+  discoveredList: document.getElementById('discovered-list'),
+  desktopLanUrl: document.getElementById('desktop-lan-url'),
+  modalLanUrl: document.getElementById('modal-lan-url'),
+  desktopQrImg: document.getElementById('desktop-qr-img'),
+  modalQrImg: document.getElementById('modal-qr-img'),
+  modalTvs: document.getElementById('modal-tvs'),
+  modalQr: document.getElementById('modal-qr'),
+  modalPin: document.getElementById('modal-pin'),
+  pinHint: document.getElementById('pin-modal-hint'),
+  pinInput: document.getElementById('input-pin-code'),
+  pinError: document.getElementById('pin-error-text'),
+  probeHint: document.getElementById('probe-result-hint'),
+  inputIp: document.getElementById('input-tv-ip'),
+  inputName: document.getElementById('input-tv-name'),
+  inputPlatform: document.getElementById('input-tv-platform'),
+  inputMac: document.getElementById('input-tv-mac'),
+  inputVidaaTls: document.getElementById('input-vidaa-tls'),
+  inputVidaaCert: document.getElementById('input-vidaa-cert'),
+  inputVidaaKey: document.getElementById('input-vidaa-key'),
+  touchpad: document.getElementById('touchpad-surface'),
+  touchpadFeedback: document.getElementById('touchpad-feedback'),
+  tvKeyboardForm: document.getElementById('tv-keyboard-form'),
+  tvTextInput: document.getElementById('tv-text-input'),
+};
+
+let ws = null;
+let wsConnected = false;
+let currentSnapshot = null;
+let alertTimer = null;
+let sliderDragging = false;
+let cmdSeq = 0;
+
+function haptic(ms = 12) {
+  if (navigator.vibrate) {
+    try {
+      navigator.vibrate(ms);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function showAlert(message, type = 'error', durationMs = 4000) {
+  els.inlineAlert.textContent = message;
+  els.inlineAlert.className = `inline-alert ${type === 'info' ? 'info' : ''}`;
+  els.inlineAlert.hidden = false;
+  clearTimeout(alertTimer);
+  if (durationMs > 0) {
+    alertTimer = setTimeout(() => {
+      els.inlineAlert.hidden = true;
+    }, durationMs);
+  }
+}
+
+function hideAlert() {
+  clearTimeout(alertTimer);
+  els.inlineAlert.hidden = true;
+}
+
+async function api(url, options = {}) {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json' },
+    ...options,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+function sendCommand(payload) {
+  haptic(10);
+  if (ws && wsConnected && ws.readyState === WebSocket.OPEN) {
+    const id = ++cmdSeq;
+    ws.send(JSON.stringify({ id, ...payload }));
+    return Promise.resolve();
+  }
+  return api('/api/command', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+    .then((res) => {
+      if (res.snapshot) applySnapshot(res.snapshot);
+    })
+    .catch((err) => showAlert(err.message));
+}
+
+function connectWebSocket() {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  ws = new WebSocket(`${proto}//${location.host}/ws`);
+
+  ws.addEventListener('open', () => {
+    wsConnected = true;
+  });
+
+  ws.addEventListener('message', (event) => {
+    try {
+      const msg = JSON.parse(event.data);
+      if (msg.type === 'snapshot' && msg.snapshot) {
+        applySnapshot(msg.snapshot);
+      } else if (msg.type === 'pairing_required') {
+        openPinModal(msg.hint, msg.format);
+      } else if (msg.type === 'ack' && !msg.ok && msg.error) {
+        showAlert(msg.error);
+      }
+    } catch {
+      // ignore malformed messages
+    }
+  });
+
+  ws.addEventListener('close', () => {
+    wsConnected = false;
+    setTimeout(connectWebSocket, 2000);
+  });
+}
+
+function applySnapshot(snapshot) {
+  currentSnapshot = snapshot;
+  const tv = snapshot.activeTv;
+  const st = snapshot.state || {};
+
+  // Status LED & Header
+  let ledState = 'idle';
+  if (st.pairing) ledState = 'pairing';
+  else if (st.connecting) ledState = 'connecting';
+  else if (st.connected) ledState = 'connected';
+  else if (st.error) ledState = 'error';
+
+  els.statusLed.dataset.status = ledState;
+
+  if (tv) {
+    els.headerSubtitle.textContent = `${tv.name} · ${tv.ip}`;
+    els.headerConnectLabel.textContent = st.connected ? 'Connected' : st.connecting ? 'Linking...' : 'Switch';
+  } else {
+    els.headerSubtitle.textContent = 'No TV connected';
+    els.headerConnectLabel.textContent = 'Connect';
+  }
+
+  // Telemetry strip
+  if (!tv) {
+    els.telemetryPlatform.textContent = 'STANDBY';
+    els.telemetrySource.textContent = 'Tap Connect to scan Wi-Fi or add TV';
+    els.telemetryVolValue.textContent = '--';
+  } else {
+    const platLabel =
+      tv.platform === 'androidtv'
+        ? 'ANDROID TV'
+        : tv.platform === 'demo'
+          ? 'DEMO TV'
+          : 'VIDAA OS';
+    els.telemetryPlatform.textContent = st.connected
+      ? st.powered === false
+        ? `${platLabel} · SLEEP`
+        : platLabel
+      : `${platLabel} · OFFLINE`;
+
+    const activeLabel = st.currentApp || st.currentSource || st.protocolNote || tv.ip;
+    els.telemetrySource.textContent = st.pairing
+      ? 'Waiting for PIN pairing...'
+      : activeLabel;
+
+    if (typeof st.volume === 'number') {
+      els.telemetryVolValue.textContent = st.muted ? 'MUTE' : `VOL ${st.volume}`;
+      els.volumeSlider.max = String(st.maxVolume || 100);
+      if (!sliderDragging) {
+        els.volumeSlider.value = String(st.volume);
+      }
+    } else {
+      els.telemetryVolValue.textContent = st.muted ? 'MUTE' : '--';
+    }
+  }
+
+  els.btnMute.classList.toggle('is-active', Boolean(st.muted));
+
+  if (st.error) {
+    showAlert(st.error, 'error', 6500);
+  }
+
+  if (st.pairing && els.modalPin.hidden) {
+    openPinModal(st.pairingHint, st.pairingFormat);
+  } else if (!st.pairing && !els.modalPin.hidden) {
+    closeModal('modal-pin');
+  }
+
+  renderSourcesAndApps(st);
+  renderSavedLists(snapshot);
+}
+
+function renderSourcesAndApps(st) {
+  const sources = st.sources?.length
+    ? st.sources
+    : [
+        { id: '0', name: 'TV', key: 'TV' },
+        { id: '1', name: 'HDMI 1', key: 'HDMI1' },
+        { id: '2', name: 'HDMI 2', key: 'HDMI2' },
+        { id: '3', name: 'HDMI 3', key: 'HDMI3' },
+        { id: '4', name: 'HDMI 4', key: 'HDMI4' },
+        { id: '5', name: 'AV', key: 'AV' },
+      ];
+
+  els.sourcesGrid.innerHTML = '';
+  for (const src of sources) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'source-chip';
+    btn.textContent = src.name;
+    btn.addEventListener('click', () => {
+      sendCommand({ type: 'source', source: src });
+      showAlert(`Switched input to ${src.name}`, 'info', 2000);
+    });
+    els.sourcesGrid.appendChild(btn);
+  }
+
+  const apps = st.apps?.length
+    ? st.apps
+    : [
+        { id: 'netflix', name: 'Netflix' },
+        { id: 'youtube', name: 'YouTube' },
+        { id: 'prime', name: 'Prime Video' },
+        { id: 'disney', name: 'Disney+' },
+        { id: 'showmax', name: 'Showmax' },
+        { id: 'spotify', name: 'Spotify' },
+      ];
+
+  els.appsGrid.innerHTML = '';
+  for (const app of apps) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'source-chip';
+    btn.textContent = app.name;
+    btn.addEventListener('click', () => {
+      sendCommand({ type: 'app', app: app.id || app.name });
+      showAlert(`Launching ${app.name}...`, 'info', 2000);
+    });
+    els.appsGrid.appendChild(btn);
+  }
+}
+
+function renderSavedLists(snapshot) {
+  const targets = [els.desktopSavedList, els.modalSavedList];
+  for (const container of targets) {
+    container.innerHTML = '';
+    if (!snapshot.tvs || snapshot.tvs.length === 0) {
+      const p = document.createElement('p');
+      p.className = 'empty-note';
+      p.textContent = 'No TVs saved yet. Scan your Wi-Fi, add your Hisense TV IP, or try Demo TV.';
+      container.appendChild(p);
+      continue;
+    }
+
+    for (const tv of snapshot.tvs) {
+      const isActive = tv.id === snapshot.activeTvId;
+      const isConnected = isActive && snapshot.state?.connected;
+      const item = document.createElement('div');
+      item.className = `tv-item ${isConnected ? 'active' : ''}`;
+
+      const info = document.createElement('div');
+      info.className = 'tv-item-info';
+      const nameEl = document.createElement('div');
+      nameEl.className = 'tv-item-name';
+      nameEl.textContent = tv.name;
+
+      const metaEl = document.createElement('div');
+      metaEl.className = 'tv-item-meta';
+      const plat = tv.platform === 'androidtv' ? 'Android/Google TV' : tv.platform === 'demo' ? 'Demo' : 'VIDAA OS';
+      metaEl.textContent = `${plat} · ${tv.ip}${isConnected ? ' · Connected' : ''}`;
+      info.append(nameEl, metaEl);
+
+      const actions = document.createElement('div');
+      actions.className = 'tv-item-actions';
+
+      const connectBtn = document.createElement('button');
+      connectBtn.type = 'button';
+      connectBtn.className = isConnected ? 'btn-secondary btn-compact' : 'btn-primary btn-compact';
+      connectBtn.textContent = isConnected ? 'Disconnect' : 'Connect';
+      connectBtn.addEventListener('click', async () => {
+        try {
+          if (isConnected) {
+            const res = await api('/api/tvs/disconnect', { method: 'POST' });
+            applySnapshot(res.snapshot);
+          } else {
+            const res = await api(`/api/tvs/${encodeURIComponent(tv.id)}/connect`, { method: 'POST' });
+            applySnapshot(res.snapshot);
+            closeModal('modal-tvs');
+          }
+        } catch (err) {
+          showAlert(err.message);
+        }
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn-danger btn-compact';
+      delBtn.textContent = '✕';
+      delBtn.title = 'Remove TV';
+      delBtn.addEventListener('click', async () => {
+        try {
+          const res = await api(`/api/tvs/${encodeURIComponent(tv.id)}`, { method: 'DELETE' });
+          applySnapshot(res.snapshot);
+        } catch (err) {
+          showAlert(err.message);
+        }
+      });
+
+      actions.append(connectBtn, delBtn);
+      item.append(info, actions);
+      container.appendChild(item);
+    }
+  }
+}
+
+async function loadServerInfo() {
+  try {
+    const info = await api('/api/info');
+    els.desktopLanUrl.textContent = info.lanUrl;
+    els.modalLanUrl.textContent = info.lanUrl;
+    if (info.qrDataUrl) {
+      els.desktopQrImg.src = info.qrDataUrl;
+      els.modalQrImg.src = info.qrDataUrl;
+    }
+    if (info.snapshot) {
+      applySnapshot(info.snapshot);
+    }
+  } catch (err) {
+    showAlert(`Server connection error: ${err.message}`);
+  }
+}
+
+async function scanWifiTvs(triggerButton) {
+  const prevText = triggerButton ? triggerButton.textContent : '';
+  if (triggerButton) {
+    triggerButton.disabled = true;
+    triggerButton.textContent = 'Scanning...';
+  }
+  els.discoveredList.innerHTML = '<p class="empty-note">Scanning local Wi-Fi (mDNS &amp; SSDP) for Hisense TVs...</p>';
+
+  try {
+    const { devices } = await api('/api/discover', {
+      method: 'POST',
+      body: JSON.stringify({ timeoutMs: 3200 }),
+    });
+
+    els.discoveredList.innerHTML = '';
+    if (!devices || devices.length === 0) {
+      els.discoveredList.innerHTML =
+        '<p class="empty-note">No TVs found automatically. Make sure your Hisense TV is ON and on the same Wi-Fi, or enter its IP address below.</p>';
+      return;
+    }
+
+    for (const dev of devices) {
+      const item = document.createElement('div');
+      item.className = 'tv-item';
+
+      const info = document.createElement('div');
+      info.className = 'tv-item-info';
+      const nameEl = document.createElement('div');
+      nameEl.className = 'tv-item-name';
+      nameEl.textContent = dev.name || `Hisense TV (${dev.ip})`;
+      const metaEl = document.createElement('div');
+      metaEl.className = 'tv-item-meta';
+      const plat = dev.platform === 'androidtv' ? 'Android/Google TV' : 'VIDAA OS';
+      metaEl.textContent = `${plat} · ${dev.ip} (${dev.source || 'Wi-Fi'})`;
+      info.append(nameEl, metaEl);
+
+      const useBtn = document.createElement('button');
+      useBtn.type = 'button';
+      useBtn.className = 'btn-primary btn-compact';
+      useBtn.textContent = 'Connect';
+      useBtn.addEventListener('click', async () => {
+        try {
+          const res = await api('/api/tvs', {
+            method: 'POST',
+            body: JSON.stringify({
+              name: dev.name,
+              ip: dev.ip,
+              platform: dev.platform === 'unknown' ? 'auto' : dev.platform,
+              connect: true,
+            }),
+          });
+          applySnapshot(res.snapshot);
+          closeModal('modal-tvs');
+          showAlert(`Connecting to ${dev.name || dev.ip}...`, 'info', 2500);
+        } catch (err) {
+          showAlert(err.message);
+        }
+      });
+
+      item.append(info, useBtn);
+      els.discoveredList.appendChild(item);
+    }
+  } catch (err) {
+    els.discoveredList.innerHTML = `<p class="empty-note">Scan failed: ${err.message}</p>`;
+  } finally {
+    if (triggerButton) {
+      triggerButton.disabled = false;
+      triggerButton.textContent = prevText;
+    }
+  }
+}
+
+async function launchDemoTv() {
+  try {
+    const res = await api('/api/tvs', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'Hisense Demo TV',
+        ip: '127.0.0.1',
+        platform: 'demo',
+        connect: true,
+      }),
+    });
+    applySnapshot(res.snapshot);
+    closeModal('modal-tvs');
+    showAlert('Demo Hisense TV connected — try every button!', 'info', 3000);
+  } catch (err) {
+    showAlert(err.message);
+  }
+}
+
+// Modals
+function openModal(id) {
+  const el = document.getElementById(id);
+  if (el) el.hidden = false;
+}
+
+function closeModal(id) {
+  const el = document.getElementById(id);
+  if (el) el.hidden = true;
+}
+
+function openPinModal(hint, format) {
+  els.pinHint.textContent =
+    hint ||
+    (format === 'hex'
+      ? 'Enter the 6-character pairing code shown on your Android TV / Google TV.'
+      : 'Enter the 4-digit PIN displayed on your Hisense TV.');
+  els.pinInput.placeholder = format === 'hex' ? 'A1B2C3' : '1234';
+  els.pinInput.value = '';
+  els.pinError.hidden = true;
+  openModal('modal-pin');
+  setTimeout(() => els.pinInput.focus(), 60);
+}
+
+// Button bindings with hold-to-repeat support
+function bindRemoteButtons() {
+  document.querySelectorAll('[data-key]').forEach((btn) => {
+    const key = btn.dataset.key;
+    const allowRepeat = btn.dataset.repeat === 'true';
+    let holdTimer = null;
+    let repeatTimer = null;
+    let fired = false;
+
+    const startPress = (e) => {
+      if (e.button !== undefined && e.button !== 0) return;
+      fired = false;
+      btn.classList.add('is-pressed');
+
+      if (allowRepeat) {
+        sendCommand({ type: 'key', key });
+        fired = true;
+        holdTimer = setTimeout(() => {
+          repeatTimer = setInterval(() => {
+            sendCommand({ type: 'key', key });
+          }, 135);
+        }, 380);
+      }
+    };
+
+    const endPress = () => {
+      btn.classList.remove('is-pressed');
+      clearTimeout(holdTimer);
+      clearInterval(repeatTimer);
+      holdTimer = null;
+      repeatTimer = null;
+    };
+
+    btn.addEventListener('pointerdown', startPress);
+    btn.addEventListener('pointerup', endPress);
+    btn.addEventListener('pointerleave', endPress);
+    btn.addEventListener('pointercancel', endPress);
+
+    btn.addEventListener('click', () => {
+      if (!allowRepeat || !fired) {
+        sendCommand({ type: 'key', key });
+      }
+      fired = false;
+    });
+  });
+
+  // Quick streaming app buttons
+  document.querySelectorAll('[data-app]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const app = btn.dataset.app;
+      sendCommand({ type: 'app', app });
+      showAlert(`Launching ${btn.textContent.trim()}...`, 'info', 2000);
+    });
+  });
+
+  // Wake-on-LAN button
+  els.btnWake.addEventListener('click', () => {
+    sendCommand({ type: 'wake' });
+    showAlert('Sent Wake-on-LAN magic packet over Wi-Fi', 'info', 2500);
+  });
+
+  // Volume slider
+  els.volumeSlider.addEventListener('pointerdown', () => {
+    sliderDragging = true;
+  });
+  els.volumeSlider.addEventListener('input', () => {
+    els.telemetryVolValue.textContent = `VOL ${els.volumeSlider.value}`;
+  });
+  els.volumeSlider.addEventListener('change', () => {
+    sliderDragging = false;
+    sendCommand({ type: 'volume', level: Number(els.volumeSlider.value) });
+  });
+}
+
+// Mode switcher tabs
+function bindModeTabs() {
+  const tabs = document.querySelectorAll('.mode-tab');
+  const views = document.querySelectorAll('.remote-view');
+
+  tabs.forEach((tab) => {
+    tab.addEventListener('click', () => {
+      haptic(8);
+      const target = tab.dataset.target;
+      tabs.forEach((t) => t.classList.toggle('active', t === tab));
+      views.forEach((v) => v.classList.toggle('active', v.dataset.view === target));
+    });
+  });
+}
+
+// Touchpad gesture recognition
+function bindTouchpad() {
+  let startX = 0;
+  let startY = 0;
+  let startTime = 0;
+  let activePointers = new Set();
+  let multiTouch = false;
+
+  const setFeedback = (text) => {
+    els.touchpadFeedback.textContent = text;
+  };
+
+  els.touchpad.addEventListener('pointerdown', (e) => {
+    els.touchpad.setPointerCapture(e.pointerId);
+    activePointers.add(e.pointerId);
+    if (activePointers.size >= 2) {
+      multiTouch = true;
+    } else {
+      multiTouch = false;
+      startX = e.clientX;
+      startY = e.clientY;
+      startTime = Date.now();
+    }
+  });
+
+  els.touchpad.addEventListener('pointerup', (e) => {
+    activePointers.delete(e.pointerId);
+    if (activePointers.size > 0) return;
+
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+    const elapsed = Date.now() - startTime;
+    const absX = Math.abs(dx);
+    const absY = Math.abs(dy);
+
+    if (multiTouch && absX < 30 && absY < 30) {
+      sendCommand({ type: 'key', key: 'back' });
+      setFeedback('Back');
+      return;
+    }
+
+    if (absX < 18 && absY < 18 && elapsed < 320) {
+      sendCommand({ type: 'key', key: 'ok' });
+      setFeedback('OK / Select');
+      return;
+    }
+
+    if (Math.max(absX, absY) >= 28) {
+      if (absX > absY) {
+        const key = dx > 0 ? 'right' : 'left';
+        sendCommand({ type: 'key', key });
+        setFeedback(dx > 0 ? '→ Right' : '← Left');
+      } else {
+        const key = dy > 0 ? 'down' : 'up';
+        sendCommand({ type: 'key', key });
+        setFeedback(dy > 0 ? '↓ Down' : '↑ Up');
+      }
+    }
+  });
+
+  els.touchpad.addEventListener('pointercancel', (e) => {
+    activePointers.delete(e.pointerId);
+  });
+
+  els.tvKeyboardForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = els.tvTextInput.value.trim();
+    if (!text) return;
+    sendCommand({ type: 'text', text });
+    els.tvTextInput.value = '';
+    showAlert(`Sent "${text}" to TV`, 'info', 2000);
+  });
+}
+
+// Desktop keyboard shortcuts
+function bindKeyboardShortcuts() {
+  const map = {
+    ArrowUp: 'up',
+    ArrowDown: 'down',
+    ArrowLeft: 'left',
+    ArrowRight: 'right',
+    Enter: 'ok',
+    Escape: 'back',
+    Backspace: 'back',
+    '+': 'vol_up',
+    '=': 'vol_up',
+    '-': 'vol_down',
+    m: 'mute',
+    M: 'mute',
+    ' ': 'play_pause',
+  };
+
+  window.addEventListener('keydown', (e) => {
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (!els.modalTvs.hidden || !els.modalPin.hidden || !els.modalQr.hidden) return;
+
+    const mapped = map[e.key];
+    if (!mapped) return;
+    e.preventDefault();
+    sendCommand({ type: 'key', key: mapped });
+  });
+}
+
+// Modal & Form Event Wiring
+function bindModalsAndForms() {
+  document.getElementById('btn-open-tvs').addEventListener('click', () => openModal('modal-tvs'));
+  document.getElementById('desktop-add-tv-btn').addEventListener('click', () => openModal('modal-tvs'));
+  document.getElementById('btn-open-qr').addEventListener('click', () => openModal('modal-qr'));
+
+  document.querySelectorAll('[data-close-modal]').forEach((btn) => {
+    btn.addEventListener('click', () => closeModal(btn.dataset.closeModal));
+  });
+
+  document.querySelectorAll('.modal-backdrop').forEach((backdrop) => {
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) backdrop.hidden = true;
+    });
+  });
+
+  document.getElementById('btn-scan-wifi').addEventListener('click', (e) => scanWifiTvs(e.currentTarget));
+  document.getElementById('desktop-scan-btn').addEventListener('click', (e) => {
+    openModal('modal-tvs');
+    scanWifiTvs(document.getElementById('btn-scan-wifi'));
+  });
+
+  document.getElementById('desktop-demo-btn').addEventListener('click', launchDemoTv);
+  document.getElementById('modal-demo-btn').addEventListener('click', launchDemoTv);
+
+  // Auto-Detect IP OS probe
+  document.getElementById('btn-probe-ip').addEventListener('click', async (e) => {
+    const ip = els.inputIp.value.trim();
+    if (!ip) {
+      els.probeHint.textContent = 'Enter your TV IP address first.';
+      return;
+    }
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = '...';
+    els.probeHint.textContent = `Probing ${ip} on ports 36669 & 6466...`;
+    try {
+      const res = await api('/api/probe', {
+        method: 'POST',
+        body: JSON.stringify({ ip }),
+      });
+      if (res.detectedPlatform === 'androidtv') {
+        els.inputPlatform.value = 'androidtv';
+        els.probeHint.textContent = `Detected Android TV / Google TV on ${ip} (port 6466/6467 open)`;
+      } else if (res.detectedPlatform === 'vidaa') {
+        els.inputPlatform.value = 'vidaa';
+        els.probeHint.textContent = `Detected Hisense VIDAA OS on ${ip} (port 36669 open, ${res.ports.vidaaTls ? 'TLS' : 'plain'})`;
+      } else {
+        els.probeHint.textContent = `No remote port responded on ${ip}. Ensure TV is ON and on the same Wi-Fi.`;
+      }
+    } catch (err) {
+      els.probeHint.textContent = err.message;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Detect';
+    }
+  });
+
+  // Add TV form
+  document.getElementById('add-tv-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const submitBtn = document.getElementById('btn-save-connect');
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Connecting...';
+    try {
+      const res = await api('/api/tvs', {
+        method: 'POST',
+        body: JSON.stringify({
+          ip: els.inputIp.value.trim(),
+          name: els.inputName.value.trim(),
+          platform: els.inputPlatform.value,
+          mac: els.inputMac.value.trim(),
+          tls: els.inputVidaaTls.value,
+          vidaaCertPem: els.inputVidaaCert.value.trim(),
+          vidaaKeyPem: els.inputVidaaKey.value.trim(),
+          connect: true,
+        }),
+      });
+      applySnapshot(res.snapshot);
+      closeModal('modal-tvs');
+      hideAlert();
+      showAlert(`Saved ${res.tv.name} — connecting over Wi-Fi...`, 'info', 3000);
+    } catch (err) {
+      showAlert(err.message);
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Save & Connect TV';
+    }
+  });
+
+  // PIN pairing form
+  document.getElementById('pin-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const pin = els.pinInput.value.trim();
+    if (!pin) return;
+    els.pinError.hidden = true;
+    try {
+      const res = await api('/api/pair', {
+        method: 'POST',
+        body: JSON.stringify({ pin }),
+      });
+      if (res.snapshot) applySnapshot(res.snapshot);
+      closeModal('modal-pin');
+      showAlert('Pairing code sent to TV', 'info', 2500);
+    } catch (err) {
+      els.pinError.textContent = err.message;
+      els.pinError.hidden = false;
+    }
+  });
+}
+
+// Init
+bindRemoteButtons();
+bindModeTabs();
+bindTouchpad();
+bindKeyboardShortcuts();
+bindModalsAndForms();
+connectWebSocket();
+loadServerInfo();

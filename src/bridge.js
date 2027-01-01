@@ -1,11 +1,12 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import QRCode from 'qrcode';
 import { createRemoteServer } from './server.js';
 import { getPrimaryLanIp } from './network.js';
 
+const DEFAULT_VERCEL_URL = 'https://remote-murex.vercel.app';
 const port = Number(process.env.PORT) || 3000;
 const host = process.env.HOST || '0.0.0.0';
-const vercelUrl = String(process.env.VERCEL_URL || '')
+const vercelUrl = String(process.env.VERCEL_URL || DEFAULT_VERCEL_URL)
   .trim()
   .replace(/\/+$/, '');
 
@@ -14,12 +15,23 @@ const { server, manager } = createRemoteServer({ port, attachWebSocket: true });
 let tunnelProc = null;
 let printedTunnelBanner = false;
 
+function hasGlobalCloudflared() {
+  const probe = spawnSync('cloudflared', ['--version'], {
+    stdio: 'ignore',
+    shell: process.platform === 'win32',
+  });
+  return probe.status === 0;
+}
+
 function findTunnelCommand() {
+  const tunnelArgs = ['tunnel', '--url', `http://127.0.0.1:${port}`, '--no-autoupdate'];
+  if (hasGlobalCloudflared()) {
+    return { cmd: 'cloudflared', args: tunnelArgs };
+  }
   const isWin = process.platform === 'win32';
-  // Prefer npx cloudflared so users don't need a manual global install
   return {
     cmd: isWin ? 'npx.cmd' : 'npx',
-    args: ['--yes', 'cloudflared', 'tunnel', '--url', `http://127.0.0.1:${port}`, '--no-autoupdate'],
+    args: ['--yes', 'cloudflared', ...tunnelArgs],
   };
 }
 
@@ -29,32 +41,25 @@ function handleTunnelOutput(chunk, bridgeToken) {
   if (match && !printedTunnelBanner) {
     printedTunnelBanner = true;
     const bridgeUrl = match[0];
+    const normalizedVercel = vercelUrl.startsWith('http') ? vercelUrl : `https://${vercelUrl}`;
+    const magicLink = `${normalizedVercel}/#bridge=${encodeURIComponent(bridgeUrl)}&token=${encodeURIComponent(bridgeToken)}`;
+
     console.log('\n=======================================================');
     console.log('  HOME BRIDGE IS LIVE — READY FOR VERCEL');
     console.log('=======================================================');
+    console.log(`  Vercel App:   ${normalizedVercel}`);
     console.log(`  Bridge URL:   ${bridgeUrl}`);
     console.log(`  Bridge Token: ${bridgeToken}`);
     console.log('-------------------------------------------------------');
-    console.log('  Open your Vercel URL -> tap "Home Bridge" -> paste the');
-    console.log('  Bridge URL & Token above, then tap Connect Bridge.');
+    console.log(`  1-Click Link: ${magicLink}`);
+    console.log('=======================================================\n');
 
-    if (vercelUrl) {
-      const normalizedVercel = vercelUrl.startsWith('http') ? vercelUrl : `https://${vercelUrl}`;
-      const magicLink = `${normalizedVercel}/#bridge=${encodeURIComponent(bridgeUrl)}&token=${encodeURIComponent(bridgeToken)}`;
-      console.log('-------------------------------------------------------');
-      console.log(`  1-Click Link: ${magicLink}`);
-      console.log('=======================================================\n');
-      QRCode.toString(magicLink, { type: 'terminal', small: true })
-        .then((qr) => {
-          console.log('Scan with your phone to open Vercel already linked to your home Wi-Fi:\n');
-          console.log(qr);
-        })
-        .catch(() => {});
-    } else {
-      console.log('=======================================================\n');
-      console.log('  Tip: Run with VERCEL_URL=https://your-app.vercel.app npm run bridge');
-      console.log('       to also generate a 1-click QR code for your phone.\n');
-    }
+    QRCode.toString(magicLink, { type: 'terminal', small: true })
+      .then((qr) => {
+        console.log('Scan with your phone to open your Vercel remote already linked to your home Wi-Fi:\n');
+        console.log(qr);
+      })
+      .catch(() => {});
   }
 }
 

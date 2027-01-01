@@ -65,20 +65,20 @@ Tap the **⚙** icon inside the **DStv** tab to choose your control mode:
 - **Demo DStv Explora**: Simulated DStv decoder for instant testing.
 
 ### Hosting on Vercel + Controlling Your Home Wi-Fi (Home Bridge)
+Live Vercel deployment: **https://remote-murex.vercel.app/**
+
 `src/server.js` exports the Express `app` as its default export for zero-config Vercel Express deployment (with static files served from `public/`). By default, Vercel runs in **Cloud Preview Mode** (Demo TV + Demo DStv).
 
-To **scan your home Wi-Fi and control your real Hisense TV & DStv from your Vercel URL**:
+To **scan your home Wi-Fi and control your real Hisense TV & DStv from `https://remote-murex.vercel.app/`**:
 1. On a PC, laptop, or Raspberry Pi on your **home Wi-Fi**, run:
    ```bash
    npm run bridge
    ```
-   *(Optional — to also generate a 1-click QR code for your phone, pass your Vercel URL:)*
-   ```bash
-   VERCEL_URL=https://your-app.vercel.app npm run bridge
-   ```
-2. The terminal starts your local bridge and opens a free **Cloudflare HTTPS tunnel**, printing a **Bridge URL** (`https://xxxx.trycloudflare.com`) and a private **Bridge Token** (`hr_...`).
-3. Open your **Vercel URL**, tap **Home Bridge** (on the banner or inside the **Connect** modal), paste the **Bridge URL** and **Bridge Token**, and tap **Connect Bridge**.
-   - All API and real-time WebSocket traffic is secured with your Bearer Bridge Token so only authorized devices can control your home TV.
+2. The terminal starts your local bridge, opens a free **Cloudflare HTTPS tunnel**, and prints:
+   - Your **1-Click Link** (`https://remote-murex.vercel.app/#bridge=...&token=...`)
+   - A **QR Code** to scan with your phone (opens Vercel already linked to your home Wi-Fi!)
+   - Your **Bridge URL** (`https://xxxx.trycloudflare.com`) and private **Bridge Token** (`hr_...`) if you prefer pasting them manually under **Home Bridge**.
+3. Once linked, all API and real-time WebSocket traffic is secured with your Bearer Bridge Token so only authorized devices can control your home TV & DStv.
 
 ---
 

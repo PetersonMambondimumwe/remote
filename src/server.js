@@ -115,6 +115,21 @@ export function createRemoteServer({
 
   let server = null;
   let wss = null;
+  let bridgeTunnelUrl = '';
+  let bridgeVercelUrl = 'https://remote-murex.vercel.app';
+
+  const setBridgeTunnelInfo = ({ tunnelUrl = '', vercelUrl = '' } = {}) => {
+    bridgeTunnelUrl = String(tunnelUrl || '').trim().replace(/\/+$/, '');
+    if (vercelUrl) {
+      bridgeVercelUrl = String(vercelUrl).trim().replace(/\/+$/, '');
+    }
+  };
+
+  const getBridgeMagicUrl = () => {
+    if (!bridgeTunnelUrl) return '';
+    const token = manager.store.getBridgeToken();
+    return `${bridgeVercelUrl}/#bridge=${encodeURIComponent(bridgeTunnelUrl)}&token=${encodeURIComponent(token)}`;
+  };
 
   // On cloud serverless (Vercel), pre-enable Demo TV + Demo DStv so the preview works out of the box
   let cloudDemoReady = null;
@@ -147,30 +162,110 @@ export function createRemoteServer({
     });
   });
 
+  // High-contrast phone QR pairing page (open http://localhost:3000/pair on your PC to scan cleanly)
+  app.get('/pair', async (req, res) => {
+    try {
+      if (isVercel() || isExternalOrTunneledRequest(req)) {
+        return res.redirect('/');
+      }
+      const actualPort = server?.address()?.port || port;
+      const lanIp = getPrimaryLanIp();
+      const lanUrl = `http://${lanIp}:${actualPort}`;
+      const magicUrl = getBridgeMagicUrl();
+      const targetUrl = magicUrl || lanUrl;
+      const token = manager.store.getBridgeToken();
+
+      const qrDataUrl = await QRCode.toDataURL(targetUrl, {
+        errorCorrectionLevel: 'L',
+        margin: 4,
+        width: 340,
+        color: {
+          dark: '#000000',
+          light: '#FFFFFF',
+        },
+      });
+
+      const title = magicUrl ? 'Scan to Link Vercel Remote to Home Wi-Fi' : 'Scan to Open Remote on Same Wi-Fi';
+      const subtitle = magicUrl
+        ? `Opens ${bridgeVercelUrl} already connected to your Home Bridge.`
+        : `Make sure your phone is on the same Wi-Fi as this computer.`;
+
+      res.type('html').send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pair Phone — Hisense &amp; DStv Remote</title>
+  <style>
+    body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px; background:#0c0e11; color:#f2f4f7; font-family:Inter,system-ui,sans-serif; }
+    .card { width:100%; max-width:440px; background:#16191f; border:1px solid rgba(255,255,255,0.12); border-radius:24px; padding:28px 24px; text-align:center; box-shadow:0 24px 60px rgba(0,0,0,0.6); }
+    h1 { margin:0 0 8px; font-size:1.2rem; }
+    p { margin:0 0 18px; color:#98a2b3; font-size:0.88rem; line-height:1.45; }
+    .qr-box { display:inline-block; background:#ffffff; padding:14px; border-radius:18px; margin-bottom:18px; }
+    .qr-box img { display:block; width:280px; height:280px; }
+    .details { text-align:left; background:#101216; border:1px solid rgba(255,255,255,0.08); border-radius:14px; padding:12px 14px; font-size:0.78rem; display:flex; flex-direction:column; gap:8px; }
+    .row-label { color:#98a2b3; font-size:0.7rem; text-transform:uppercase; letter-spacing:0.06em; }
+    code { display:block; font-family:ui-monospace,SFMono-Regular,monospace; color:#e2e8f0; word-break:break-all; margin-top:2px; }
+    .actions { margin-top:16px; display:flex; gap:10px; justify-content:center; }
+    a.btn, button.btn { padding:10px 16px; border-radius:11px; border:1px solid rgba(255,255,255,0.14); background:#e5e7eb; color:#111318; font-weight:600; font-size:0.82rem; text-decoration:none; cursor:pointer; }
+    a.btn.secondary { background:#232830; color:#f2f4f7; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>${title}</h1>
+    <p>${subtitle}</p>
+    <div class="qr-box"><img src="${qrDataUrl}" alt="Scan QR Code with Phone Camera" /></div>
+    <div class="details">
+      ${
+        magicUrl
+          ? `<div><div class="row-label">Home Bridge URL</div><code>${bridgeTunnelUrl}</code></div>
+             <div><div class="row-label">Bridge Token</div><code>${token}</code></div>`
+          : `<div><div class="row-label">Same Wi-Fi URL</div><code>${lanUrl}</code></div>`
+      }
+    </div>
+    <div class="actions">
+      <a class="btn" href="${targetUrl}">Open Remote</a>
+      <a class="btn secondary" href="/">Local UI</a>
+    </div>
+  </div>
+</body>
+</html>`);
+    } catch (err) {
+      res.status(500).send(err.message);
+    }
+  });
+
   // REST API
   app.get('/api/info', async (req, res) => {
     try {
       await ensureCloudDemo();
       const cloud = isVercel();
+      const external = isExternalOrTunneledRequest(req);
       const actualPort = server?.address()?.port || port;
       const lanIp = getPrimaryLanIp();
       const hostHeader = req.headers.host;
       const proto = req.headers['x-forwarded-proto'] || (cloud ? 'https' : 'http');
       const lanUrl = cloud && hostHeader ? `${proto}://${hostHeader}` : `http://${lanIp}:${actualPort}`;
-      const qrDataUrl = await QRCode.toDataURL(lanUrl, {
-        margin: 1,
-        width: 220,
+      const magicUrl = !cloud && !external ? getBridgeMagicUrl() : '';
+      const qrTargetUrl = magicUrl || lanUrl;
+      const qrDataUrl = await QRCode.toDataURL(qrTargetUrl, {
+        errorCorrectionLevel: 'L',
+        margin: 4,
+        width: 280,
         color: {
-          dark: '#F3F4F6',
-          light: '#16191E',
+          dark: '#000000',
+          light: '#FFFFFF',
         },
       });
       res.json({
         isCloudHosted: cloud,
         bridgeReady: !cloud,
+        bridgeTunnelUrl: !cloud && !external ? bridgeTunnelUrl : '',
         lanIp,
         port: actualPort,
-        lanUrl,
+        lanUrl: magicUrl || lanUrl,
+        qrTargetUrl,
         interfaces: cloud ? [] : getLocalInterfaces(),
         qrDataUrl,
         snapshot: manager.getSnapshot(),
@@ -429,7 +524,7 @@ export function createRemoteServer({
     });
   }
 
-  return { app, server, wss, manager };
+  return { app, server, wss, manager, setBridgeTunnelInfo };
 }
 
 // Default Express app export for Vercel Express / Serverless compatibility

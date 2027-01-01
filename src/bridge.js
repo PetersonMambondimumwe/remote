@@ -10,7 +10,7 @@ const vercelUrl = String(process.env.VERCEL_URL || DEFAULT_VERCEL_URL)
   .trim()
   .replace(/\/+$/, '');
 
-const { server, manager } = createRemoteServer({ port, attachWebSocket: true });
+const { server, manager, setBridgeTunnelInfo } = createRemoteServer({ port, attachWebSocket: true });
 
 let tunnelProc = null;
 let printedTunnelBanner = false;
@@ -44,19 +44,22 @@ function handleTunnelOutput(chunk, bridgeToken) {
     const normalizedVercel = vercelUrl.startsWith('http') ? vercelUrl : `https://${vercelUrl}`;
     const magicLink = `${normalizedVercel}/#bridge=${encodeURIComponent(bridgeUrl)}&token=${encodeURIComponent(bridgeToken)}`;
 
+    setBridgeTunnelInfo({ tunnelUrl: bridgeUrl, vercelUrl: normalizedVercel });
+
     console.log('\n=======================================================');
     console.log('  HOME BRIDGE IS LIVE — READY FOR VERCEL');
     console.log('=======================================================');
-    console.log(`  Vercel App:   ${normalizedVercel}`);
-    console.log(`  Bridge URL:   ${bridgeUrl}`);
-    console.log(`  Bridge Token: ${bridgeToken}`);
+    console.log(`  Phone QR Page: http://localhost:${port}/pair  <-- Open on PC to scan clean QR`);
+    console.log(`  Vercel App:    ${normalizedVercel}`);
+    console.log(`  Bridge URL:    ${bridgeUrl}`);
+    console.log(`  Bridge Token:  ${bridgeToken}`);
     console.log('-------------------------------------------------------');
-    console.log(`  1-Click Link: ${magicLink}`);
+    console.log(`  1-Click Link:  ${magicLink}`);
     console.log('=======================================================\n');
 
-    QRCode.toString(magicLink, { type: 'terminal', small: true })
+    QRCode.toString(magicLink, { type: 'terminal', small: true, errorCorrectionLevel: 'L' })
       .then((qr) => {
-        console.log('Scan with your phone to open your Vercel remote already linked to your home Wi-Fi:\n');
+        console.log('Terminal QR (if hard to scan, open http://localhost:' + port + '/pair in your browser):\n');
         console.log(qr);
       })
       .catch(() => {});

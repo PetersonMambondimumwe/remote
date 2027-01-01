@@ -65,7 +65,7 @@ Tap the **⚙** icon inside the **DStv** tab to choose your control mode:
 - **Demo DStv Explora**: Simulated DStv decoder for instant testing.
 
 ### Hosting on Vercel (Cloud Preview)
-This repository includes `vercel.json` and `api/index.js` so it deploys cleanly on Vercel without `500 FUNCTION_INVOCATION_FAILED` errors. On Vercel, the app automatically runs in **Cloud Preview Mode** (Demo TV + Demo DStv work live). Because cloud servers cannot reach private home Wi-Fi IPs (`192.168.x.x`), run `npm start` on a PC, Mac, Linux machine, or Raspberry Pi on your home Wi-Fi to control your physical Hisense TV or DStv decoder.
+`src/server.js` exports the Express `app` as its default export for zero-config Vercel Express deployment (with static files served from `public/`). On Vercel, the app automatically runs in **Cloud Preview Mode** (Demo TV + Demo DStv work live). Because cloud servers cannot reach private home Wi-Fi IPs (`192.168.x.x`), run `npm start` on a PC, Mac, Linux machine, or Raspberry Pi on your home Wi-Fi to control your physical Hisense TV or DStv decoder.
 
 ---
 

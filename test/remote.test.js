@@ -217,12 +217,12 @@ test('all UI data-dstv-key buttons are mapped for both TV passthrough and IR bri
   assert.equal(JSON.parse(webhookReq.body).key, 'record');
 });
 
-test('Vercel serverless entrypoint handles / and /api/* cleanly without 500 errors', async () => {
+test('Vercel Express entrypoint (src/server.js default export) handles / and /api/* cleanly without 500 errors', async () => {
   const prevVercel = process.env.VERCEL;
   process.env.VERCEL = '1';
   try {
-    const { default: vercelHandler } = await import(`../api/index.js?v=${Date.now()}`);
-    const srv = http.createServer(vercelHandler);
+    const { default: vercelApp } = await import(`../src/server.js?v=${Date.now()}`);
+    const srv = http.createServer(vercelApp);
     await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
     const { port } = srv.address();
     const baseUrl = `http://127.0.0.1:${port}`;

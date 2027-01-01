@@ -39,6 +39,18 @@ const els = {
   tvKeyboardForm: document.getElementById('tv-keyboard-form'),
   tvTextInput: document.getElementById('tv-text-input'),
   cloudBanner: document.getElementById('cloud-preview-banner'),
+  cloudBannerTitle: document.getElementById('cloud-banner-title'),
+  cloudBannerDesc: document.getElementById('cloud-banner-desc'),
+  modalBridgeStrip: document.getElementById('modal-bridge-strip'),
+  modalBridgeStatus: document.getElementById('modal-bridge-status'),
+  modalBridgeSub: document.getElementById('modal-bridge-sub'),
+  modalBridge: document.getElementById('modal-bridge'),
+  bridgeForm: document.getElementById('bridge-form'),
+  inputBridgeUrl: document.getElementById('input-bridge-url'),
+  inputBridgeToken: document.getElementById('input-bridge-token'),
+  bridgeErrorText: document.getElementById('bridge-error-text'),
+  btnConnectBridge: document.getElementById('btn-connect-bridge'),
+  btnDisconnectBridge: document.getElementById('btn-disconnect-bridge'),
   dstvChNumber: document.getElementById('dstv-ch-number'),
   dstvChName: document.getElementById('dstv-ch-name'),
   dstvPvrState: document.getElementById('dstv-pvr-state'),
@@ -54,13 +66,77 @@ const els = {
   dstvChannelInput: document.getElementById('dstv-channel-input'),
 };
 
+const BRIDGE_STORAGE_KEY = 'hisense_home_bridge_v1';
+
 let ws = null;
 let wsConnected = false;
+let wsReconnectTimer = null;
 let isCloudHosted = false;
+let bridgeConfig = loadBridgeConfig();
 let currentSnapshot = null;
 let alertTimer = null;
 let sliderDragging = false;
 let cmdSeq = 0;
+
+function normalizeBridgeUrl(raw) {
+  const cleaned = String(raw || '').trim().replace(/\/+$/, '');
+  if (!cleaned) return '';
+  const parsed = new URL(cleaned);
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('Bridge URL must start with https:// or http://');
+  }
+  return parsed.origin;
+}
+
+function loadBridgeConfig() {
+  try {
+    const raw = localStorage.getItem(BRIDGE_STORAGE_KEY);
+    if (!raw) return { url: '', token: '' };
+    const parsed = JSON.parse(raw);
+    return {
+      url: typeof parsed?.url === 'string' ? parsed.url.replace(/\/+$/, '') : '',
+      token: typeof parsed?.token === 'string' ? parsed.token.trim() : '',
+    };
+  } catch {
+    return { url: '', token: '' };
+  }
+}
+
+function saveBridgeConfig(url, token) {
+  bridgeConfig = { url: url ? url.replace(/\/+$/, '') : '', token: String(token || '').trim() };
+  try {
+    if (bridgeConfig.url) {
+      localStorage.setItem(BRIDGE_STORAGE_KEY, JSON.stringify(bridgeConfig));
+    } else {
+      localStorage.removeItem(BRIDGE_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function parseBridgeFromHash() {
+  const hash = location.hash || '';
+  if (!hash.includes('bridge=')) return false;
+  try {
+    const params = new URLSearchParams(hash.slice(1));
+    const url = params.get('bridge');
+    const token = params.get('token') || '';
+    if (url) {
+      const normalized = normalizeBridgeUrl(url);
+      saveBridgeConfig(normalized, token);
+      history.replaceState(null, '', location.pathname + location.search);
+      return true;
+    }
+  } catch {
+    // ignore invalid hash
+  }
+  return false;
+}
+
+function hasActiveBridge() {
+  return Boolean(bridgeConfig.url);
+}
 
 function haptic(ms = 12) {
   if (navigator.vibrate) {
@@ -90,9 +166,19 @@ function hideAlert() {
 }
 
 async function api(url, options = {}) {
-  const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json' },
+  const isAbsolute = /^https?:\/\//i.test(url);
+  const fullUrl = isAbsolute ? url : `${bridgeConfig.url || ''}${url}`;
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(options.headers || {}),
+  };
+  if (bridgeConfig.url && bridgeConfig.token && !headers.Authorization) {
+    headers.Authorization = `Bearer ${bridgeConfig.token}`;
+  }
+
+  const res = await fetch(fullUrl, {
     ...options,
+    headers,
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -103,7 +189,8 @@ async function api(url, options = {}) {
 
 function sendCommand(payload) {
   haptic(10);
-  if (!isCloudHosted && ws && wsConnected && ws.readyState === WebSocket.OPEN) {
+  const canUseWs = (!isCloudHosted || hasActiveBridge()) && ws && wsConnected && ws.readyState === WebSocket.OPEN;
+  if (canUseWs) {
     const id = ++cmdSeq;
     ws.send(JSON.stringify({ id, ...payload }));
     return Promise.resolve();
@@ -118,16 +205,46 @@ function sendCommand(payload) {
     .catch((err) => showAlert(err.message));
 }
 
-function connectWebSocket() {
-  if (isCloudHosted) return;
-  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  ws = new WebSocket(`${proto}//${location.host}/ws`);
+function closeWebSocket() {
+  clearTimeout(wsReconnectTimer);
+  wsReconnectTimer = null;
+  wsConnected = false;
+  if (ws) {
+    try {
+      ws.onclose = null;
+      ws.close();
+    } catch {
+      // ignore
+    }
+    ws = null;
+  }
+}
 
-  ws.addEventListener('open', () => {
+function connectWebSocket() {
+  closeWebSocket();
+  if (isCloudHosted && !hasActiveBridge()) return;
+
+  let wsUrl;
+  if (hasActiveBridge()) {
+    const base = new URL(bridgeConfig.url);
+    const wsProto = base.protocol === 'https:' ? 'wss:' : 'ws:';
+    const tokenQuery = bridgeConfig.token ? `?token=${encodeURIComponent(bridgeConfig.token)}` : '';
+    wsUrl = `${wsProto}//${base.host}/ws${tokenQuery}`;
+  } else {
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    wsUrl = `${proto}//${location.host}/ws`;
+  }
+
+  const socket = new WebSocket(wsUrl);
+  ws = socket;
+
+  socket.addEventListener('open', () => {
+    if (ws !== socket) return;
     wsConnected = true;
   });
 
-  ws.addEventListener('message', (event) => {
+  socket.addEventListener('message', (event) => {
+    if (ws !== socket) return;
     try {
       const msg = JSON.parse(event.data);
       if (msg.type === 'snapshot' && msg.snapshot) {
@@ -142,10 +259,15 @@ function connectWebSocket() {
     }
   });
 
-  ws.addEventListener('close', () => {
+  socket.addEventListener('close', (ev) => {
+    if (ws !== socket) return;
     wsConnected = false;
-    if (!isCloudHosted) {
-      setTimeout(connectWebSocket, 2000);
+    if (ev.code === 4401) {
+      showAlert('Home Bridge token rejected. Update your Bridge Token in Home Bridge settings.', 'error', 6000);
+      return;
+    }
+    if (!isCloudHosted || hasActiveBridge()) {
+      wsReconnectTimer = setTimeout(connectWebSocket, 2500);
     }
   });
 }
@@ -409,13 +531,41 @@ function renderSavedLists(snapshot) {
   }
 }
 
+function updateBridgeStatusUi() {
+  const linked = hasActiveBridge();
+  els.btnDisconnectBridge.hidden = !linked;
+
+  if (linked) {
+    els.cloudBanner.hidden = false;
+    els.cloudBanner.classList.add('is-linked');
+    els.cloudBannerTitle.textContent = 'Home Bridge Connected';
+    els.cloudBannerDesc.textContent = `Controlling your home Wi-Fi via ${bridgeConfig.url}`;
+    els.modalBridgeStrip.classList.add('is-linked');
+    els.modalBridgeStatus.textContent = 'Home Bridge Linked';
+    els.modalBridgeSub.textContent = bridgeConfig.url;
+  } else if (isCloudHosted) {
+    els.cloudBanner.hidden = false;
+    els.cloudBanner.classList.remove('is-linked');
+    els.cloudBannerTitle.textContent = 'Cloud Preview Mode (Vercel)';
+    els.cloudBannerDesc.innerHTML =
+      'Link your Home Bridge (run <code>npm run bridge</code> on your home Wi-Fi PC/Pi) to scan Wi-Fi and control your real Hisense TV &amp; DStv from Vercel.';
+    els.modalBridgeStrip.classList.remove('is-linked');
+    els.modalBridgeStatus.textContent = 'Vercel Cloud Preview (Demo)';
+    els.modalBridgeSub.textContent = 'Tap Home Bridge to link your home Wi-Fi';
+  } else {
+    els.cloudBanner.hidden = true;
+    els.modalBridgeStrip.classList.add('is-linked');
+    els.modalBridgeStatus.textContent = 'Local Wi-Fi Server';
+    els.modalBridgeSub.textContent = 'Directly connected to your home network';
+  }
+}
+
 async function loadServerInfo() {
   try {
     const info = await api('/api/info');
     isCloudHosted = Boolean(info.isCloudHosted);
-    if (els.cloudBanner) {
-      els.cloudBanner.hidden = !isCloudHosted;
-    }
+    updateBridgeStatusUi();
+
     els.desktopLanUrl.textContent = info.lanUrl;
     els.modalLanUrl.textContent = info.lanUrl;
     if (info.qrDataUrl) {
@@ -425,11 +575,16 @@ async function loadServerInfo() {
     if (info.snapshot) {
       applySnapshot(info.snapshot);
     }
-    if (!isCloudHosted) {
+    if (!isCloudHosted || hasActiveBridge()) {
       connectWebSocket();
     }
   } catch (err) {
-    showAlert(`Server connection error: ${err.message}`);
+    if (hasActiveBridge()) {
+      showAlert(`Home Bridge unreachable (${err.message}). Check that "npm run bridge" is running or update your Bridge URL.`, 'error', 7000);
+      updateBridgeStatusUi();
+    } else {
+      showAlert(`Server connection error: ${err.message}`);
+    }
   }
 }
 
@@ -442,15 +597,18 @@ async function scanWifiTvs(triggerButton) {
   els.discoveredList.innerHTML = '<p class="empty-note">Scanning local Wi-Fi (mDNS &amp; SSDP) for Hisense TVs...</p>';
 
   try {
-    const { devices } = await api('/api/discover', {
+    const data = await api('/api/discover', {
       method: 'POST',
       body: JSON.stringify({ timeoutMs: 3200 }),
     });
+    const devices = data.devices || [];
 
     els.discoveredList.innerHTML = '';
-    if (!devices || devices.length === 0) {
-      els.discoveredList.innerHTML =
-        '<p class="empty-note">No TVs found automatically. Make sure your Hisense TV is ON and on the same Wi-Fi, or enter its IP address below.</p>';
+    if (devices.length === 0) {
+      const msg = data.cloudHosted
+        ? data.message || 'Connect your Home Bridge first (tap Home Bridge above) to scan your home Wi-Fi from Vercel.'
+        : 'No TVs found automatically. Make sure your Hisense TV is ON and on the same Wi-Fi, or enter its IP address below.';
+      els.discoveredList.innerHTML = `<p class="empty-note">${msg}</p>`;
       return;
     }
 
@@ -741,7 +899,7 @@ function bindKeyboardShortcuts() {
   window.addEventListener('keydown', (e) => {
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-    if (!els.modalTvs.hidden || !els.modalPin.hidden || !els.modalQr.hidden) return;
+    if (!els.modalTvs.hidden || !els.modalPin.hidden || !els.modalQr.hidden || !els.modalBridge.hidden) return;
 
     const mapped = map[e.key];
     if (!mapped) return;
@@ -976,11 +1134,73 @@ function bindDstvControls() {
   });
 }
 
+function openBridgeModal() {
+  els.inputBridgeUrl.value = bridgeConfig.url || '';
+  els.inputBridgeToken.value = bridgeConfig.token || '';
+  els.bridgeErrorText.hidden = true;
+  els.btnDisconnectBridge.hidden = !hasActiveBridge();
+  closeModal('modal-tvs');
+  openModal('modal-bridge');
+  setTimeout(() => els.inputBridgeUrl.focus(), 60);
+}
+
+function bindBridgeControls() {
+  document.getElementById('btn-open-bridge-desktop').addEventListener('click', openBridgeModal);
+  document.getElementById('btn-open-bridge-modal').addEventListener('click', openBridgeModal);
+
+  els.bridgeForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    els.bridgeErrorText.hidden = true;
+    els.btnConnectBridge.disabled = true;
+    els.btnConnectBridge.textContent = 'Testing...';
+
+    try {
+      const normalizedUrl = normalizeBridgeUrl(els.inputBridgeUrl.value);
+      const token = els.inputBridgeToken.value.trim();
+
+      const res = await fetch(`${normalizedUrl}/api/bridge/ping`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || `Bridge returned HTTP ${res.status}`);
+      }
+
+      saveBridgeConfig(normalizedUrl, token);
+      closeModal('modal-bridge');
+      showAlert('Home Bridge linked! Loading your home Wi-Fi devices...', 'info', 3000);
+      await loadServerInfo();
+    } catch (err) {
+      els.bridgeErrorText.textContent = err.message || 'Could not reach Home Bridge URL.';
+      els.bridgeErrorText.hidden = false;
+    } finally {
+      els.btnConnectBridge.disabled = false;
+      els.btnConnectBridge.textContent = 'Connect Bridge';
+    }
+  });
+
+  els.btnDisconnectBridge.addEventListener('click', async () => {
+    closeWebSocket();
+    saveBridgeConfig('', '');
+    closeModal('modal-bridge');
+    showAlert('Disconnected Home Bridge.', 'info', 2500);
+    await loadServerInfo();
+  });
+}
+
 // Init
+const linkedFromHash = parseBridgeFromHash();
 bindRemoteButtons();
 bindDstvControls();
+bindBridgeControls();
 bindModeTabs();
 bindTouchpad();
 bindKeyboardShortcuts();
 bindModalsAndForms();
-loadServerInfo();
+loadServerInfo().then(() => {
+  if (linkedFromHash && hasActiveBridge()) {
+    showAlert('Home Bridge auto-linked from QR/link!', 'info', 3000);
+  }
+});

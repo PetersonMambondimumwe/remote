@@ -64,8 +64,21 @@ Tap the **⚙** icon inside the **DStv** tab to choose your control mode:
 - **Wi-Fi IR Blaster (DStv Explora / HD Decoder)**: Connects to a local Wi-Fi IR blaster (Tasmota IR or HTTP JSON webhook for ESPHome / BroadLink bridge) using DStv Explora IR codes.
 - **Demo DStv Explora**: Simulated DStv decoder for instant testing.
 
-### Hosting on Vercel (Cloud Preview)
-`src/server.js` exports the Express `app` as its default export for zero-config Vercel Express deployment (with static files served from `public/`). On Vercel, the app automatically runs in **Cloud Preview Mode** (Demo TV + Demo DStv work live). Because cloud servers cannot reach private home Wi-Fi IPs (`192.168.x.x`), run `npm start` on a PC, Mac, Linux machine, or Raspberry Pi on your home Wi-Fi to control your physical Hisense TV or DStv decoder.
+### Hosting on Vercel + Controlling Your Home Wi-Fi (Home Bridge)
+`src/server.js` exports the Express `app` as its default export for zero-config Vercel Express deployment (with static files served from `public/`). By default, Vercel runs in **Cloud Preview Mode** (Demo TV + Demo DStv).
+
+To **scan your home Wi-Fi and control your real Hisense TV & DStv from your Vercel URL**:
+1. On a PC, laptop, or Raspberry Pi on your **home Wi-Fi**, run:
+   ```bash
+   npm run bridge
+   ```
+   *(Optional — to also generate a 1-click QR code for your phone, pass your Vercel URL:)*
+   ```bash
+   VERCEL_URL=https://your-app.vercel.app npm run bridge
+   ```
+2. The terminal starts your local bridge and opens a free **Cloudflare HTTPS tunnel**, printing a **Bridge URL** (`https://xxxx.trycloudflare.com`) and a private **Bridge Token** (`hr_...`).
+3. Open your **Vercel URL**, tap **Home Bridge** (on the banner or inside the **Connect** modal), paste the **Bridge URL** and **Bridge Token**, and tap **Connect Bridge**.
+   - All API and real-time WebSocket traffic is secured with your Bearer Bridge Token so only authorized devices can control your home TV.
 
 ---
 

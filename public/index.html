@@ -439,8 +439,13 @@
     <!-- Desktop Companion Column: Wi-Fi Setup & Phone QR -->
     <aside class="companion-panel" aria-label="Wi-Fi TV Connection Panel">
       <div class="panel-card cloud-banner" id="cloud-preview-banner" hidden>
-        <h2>Cloud Preview Mode (Vercel)</h2>
-        <p class="muted-text">Demo TV &amp; Demo DStv work live right here. To control your physical Hisense TV or DStv device on your home Wi-Fi, run <code>npm start</code> on a computer on the same Wi-Fi.</p>
+        <div class="panel-card-header">
+          <div>
+            <h2 id="cloud-banner-title">Cloud Preview Mode (Vercel)</h2>
+            <p class="muted-text" id="cloud-banner-desc">Link your Home Bridge (<code>npm run bridge</code> on your home Wi-Fi PC/Pi) to scan Wi-Fi and control your real Hisense TV &amp; DStv from Vercel.</p>
+          </div>
+          <button type="button" class="btn-primary btn-compact" id="btn-open-bridge-desktop">Home Bridge</button>
+        </div>
       </div>
 
       <div class="panel-card">
@@ -485,6 +490,15 @@
       </div>
 
       <div class="modal-body">
+        <!-- Home Bridge Status Strip (for Vercel / Remote Control) -->
+        <div class="bridge-strip" id="modal-bridge-strip">
+          <div class="bridge-strip-info">
+            <span class="bridge-strip-label" id="modal-bridge-status">Local Wi-Fi Server</span>
+            <span class="bridge-strip-sub" id="modal-bridge-sub">Connect a Home Bridge when using Vercel</span>
+          </div>
+          <button type="button" class="btn-secondary btn-compact" id="btn-open-bridge-modal">Home Bridge</button>
+        </div>
+
         <!-- Saved TVs -->
         <div class="sheet-section">
           <div class="section-row">
@@ -567,6 +581,49 @@
           <button type="submit" class="btn-primary btn-full" id="btn-save-connect">Save &amp; Connect TV</button>
         </form>
       </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Home Bridge Setup (for Vercel -> Home Wi-Fi) -->
+  <div class="modal-backdrop" id="modal-bridge" hidden>
+    <div class="modal-sheet modal-compact" role="dialog" aria-modal="true" aria-labelledby="modal-bridge-title">
+      <div class="modal-header">
+        <h2 id="modal-bridge-title">Connect Home Bridge</h2>
+        <button type="button" class="modal-close" data-close-modal="modal-bridge" aria-label="Close">✕</button>
+      </div>
+      <form class="modal-body" id="bridge-form">
+        <p class="muted-text">
+          Run <code>npm run bridge</code> on a PC, laptop, or Raspberry Pi on your home Wi-Fi, then paste the printed HTTPS Bridge URL and Bridge Token below.
+        </p>
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="input-bridge-url" class="field-label">Home Bridge HTTPS URL</label>
+            <input
+              type="url"
+              id="input-bridge-url"
+              class="text-input"
+              placeholder="https://example-name.trycloudflare.com"
+              required
+            />
+          </div>
+          <div class="form-field">
+            <label for="input-bridge-token" class="field-label">Bridge Token</label>
+            <input
+              type="password"
+              id="input-bridge-token"
+              class="text-input"
+              placeholder="hr_..."
+              autocomplete="off"
+              required
+            />
+          </div>
+        </div>
+        <p class="error-text" id="bridge-error-text" hidden></p>
+        <div class="panel-actions-row">
+          <button type="submit" class="btn-primary" id="btn-connect-bridge" style="flex:1">Connect Bridge</button>
+          <button type="button" class="btn-danger" id="btn-disconnect-bridge" hidden>Disconnect</button>
+        </div>
+      </form>
     </div>
   </div>
 

@@ -14,9 +14,14 @@ function getDefaultConfigPath() {
   return path.join(dir, 'config.json');
 }
 
+function generateBridgeToken() {
+  return `hr_${crypto.randomBytes(12).toString('hex')}`;
+}
+
 function defaultConfig() {
   return {
     clientId: `HisenseWebRemote_${crypto.randomBytes(4).toString('hex')}`,
+    bridgeToken: generateBridgeToken(),
     activeTvId: null,
     tvs: [],
     dstv: {
@@ -44,6 +49,7 @@ export class ConfigStore {
         return {
           ...defaults,
           ...parsed,
+          bridgeToken: parsed.bridgeToken || defaults.bridgeToken,
           tvs: Array.isArray(parsed.tvs) ? parsed.tvs : [],
           dstv: {
             ...defaults.dstv,
@@ -79,6 +85,17 @@ export class ConfigStore {
       this._save();
     }
     return this.data.clientId;
+  }
+
+  getBridgeToken() {
+    if (process.env.BRIDGE_TOKEN && process.env.BRIDGE_TOKEN.trim()) {
+      return process.env.BRIDGE_TOKEN.trim();
+    }
+    if (!this.data.bridgeToken) {
+      this.data.bridgeToken = generateBridgeToken();
+      this._save();
+    }
+    return this.data.bridgeToken;
   }
 
   getDstvConfig() {

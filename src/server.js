@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +13,59 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
 const isVercel = () => Boolean(process.env.VERCEL);
 
+function safeTokenEquals(a, b) {
+  if (!a || !b || typeof a !== 'string' || typeof b !== 'string') return false;
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+export function extractBridgeToken(req) {
+  const auth = req.headers?.authorization || '';
+  if (auth.toLowerCase().startsWith('bearer ')) {
+    return auth.slice(7).trim();
+  }
+  try {
+    const parsed = new URL(req.url || '/', 'http://localhost');
+    const fromQuery = parsed.searchParams.get('token');
+    if (fromQuery) return fromQuery.trim();
+  } catch {
+    // ignore malformed URL
+  }
+  return '';
+}
+
+export function isExternalOrTunneledRequest(req) {
+  if (isVercel()) return false;
+  if (process.env.BRIDGE_AUTH_REQUIRED === '1') return true;
+
+  const host = String(req.headers?.host || '').toLowerCase();
+  const origin = String(req.headers?.origin || '').trim();
+
+  if (req.headers?.['cf-connecting-ip'] || req.headers?.['x-forwarded-host']) {
+    return true;
+  }
+  if (
+    host.includes('trycloudflare.com') ||
+    host.includes('ngrok') ||
+    host.includes('.ts.net')
+  ) {
+    return true;
+  }
+  if (origin) {
+    try {
+      const originHost = new URL(origin).host.toLowerCase();
+      if (originHost && host && originHost !== host) {
+        return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function createRemoteServer({
   port = Number(process.env.PORT) || 3000,
   storePath,
@@ -19,9 +73,45 @@ export function createRemoteServer({
 } = {}) {
   const app = express();
   app.use(express.json({ limit: '512kb' }));
-  app.use(express.static(PUBLIC_DIR));
 
   const manager = new TvManager(storePath);
+
+  // CORS for Vercel / external web app -> Home Bridge requests
+  app.use('/api', (req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+    } else {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    if (req.headers['access-control-request-private-network']) {
+      res.setHeader('Access-Control-Allow-Private-Network', 'true');
+    }
+    if (req.method === 'OPTIONS') {
+      return res.status(204).end();
+    }
+    next();
+  });
+
+  // Require Bridge Token for cross-origin or tunneled remote requests
+  app.use('/api', (req, res, next) => {
+    if (!isExternalOrTunneledRequest(req)) {
+      return next();
+    }
+    const provided = extractBridgeToken(req);
+    const expected = manager.store.getBridgeToken();
+    if (!safeTokenEquals(provided, expected)) {
+      return res.status(401).json({
+        error: 'Invalid or missing Bridge Token. Copy the token printed in your home bridge terminal.',
+      });
+    }
+    next();
+  });
+
+  app.use(express.static(PUBLIC_DIR));
 
   let server = null;
   let wss = null;
@@ -46,6 +136,17 @@ export function createRemoteServer({
     await cloudDemoReady;
   };
 
+  // Bridge connectivity check endpoint
+  app.get('/api/bridge/ping', (_req, res) => {
+    res.json({
+      ok: true,
+      bridge: !isVercel(),
+      isCloudHosted: isVercel(),
+      lanIp: getPrimaryLanIp(),
+      port: server?.address()?.port || port,
+    });
+  });
+
   // REST API
   app.get('/api/info', async (req, res) => {
     try {
@@ -66,6 +167,7 @@ export function createRemoteServer({
       });
       res.json({
         isCloudHosted: cloud,
+        bridgeReady: !cloud,
         lanIp,
         port: actualPort,
         lanUrl,
@@ -85,7 +187,7 @@ export function createRemoteServer({
           devices: [],
           cloudHosted: true,
           message:
-            'Wi-Fi discovery requires running the server on your home Wi-Fi (npm start). Demo TV & Demo DStv work here on Vercel.',
+            'Connect your Home Bridge (run "npm run bridge" on a computer on your home Wi-Fi) to scan your home Wi-Fi from Vercel.',
         });
       }
       const timeoutMs = Math.min(8000, Math.max(1000, Number(req.body?.timeoutMs) || 3200));
@@ -127,7 +229,7 @@ export function createRemoteServer({
       if (isVercel() && body.platform !== 'demo') {
         return res.status(400).json({
           error:
-            'Vercel cloud preview cannot reach private home Wi-Fi IPs. Run "npm start" on a PC/Mac/Pi on your home Wi-Fi to connect your real Hisense TV or DStv device, or use Demo Mode here.',
+            'Connect your Home Bridge first (run "npm run bridge" on your home Wi-Fi PC/Pi and paste the Bridge URL & Token) to control physical devices from Vercel.',
         });
       }
       const tv = await manager.addOrUpdateTv(body);
@@ -235,7 +337,7 @@ export function createRemoteServer({
     }
   });
 
-  // Serve index.html for root and unknown non-API GET routes
+  // Serve index.html for root
   app.get('/', (_req, res) => {
     res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
   });
@@ -266,7 +368,16 @@ export function createRemoteServer({
       broadcast({ type: 'pairing_required', ...info });
     });
 
-    wss.on('connection', (ws) => {
+    wss.on('connection', (ws, req) => {
+      if (isExternalOrTunneledRequest(req)) {
+        const provided = extractBridgeToken(req);
+        const expected = manager.store.getBridgeToken();
+        if (!safeTokenEquals(provided, expected)) {
+          ws.close(4401, 'Unauthorized bridge token');
+          return;
+        }
+      }
+
       ws.send(JSON.stringify({ type: 'snapshot', snapshot: manager.getSnapshot() }));
 
       ws.on('message', async (buf) => {
@@ -340,12 +451,14 @@ if (isMain) {
     await manager.init();
     const lanIp = getPrimaryLanIp();
     const lanUrl = `http://${lanIp}:${port}`;
+    const bridgeToken = manager.store.getBridgeToken();
     console.log('\n=======================================================');
     console.log('  Hisense & DStv Wi-Fi Smart Remote');
     console.log('=======================================================');
-    console.log(`  Local:    http://localhost:${port}`);
-    console.log(`  Wi-Fi:    ${lanUrl}  <-- Open on your phone`);
-    console.log('  Supports: Hisense VIDAA, Android/Google TV & DStv');
+    console.log(`  Local:        http://localhost:${port}`);
+    console.log(`  Wi-Fi:        ${lanUrl}  <-- Open on your phone`);
+    console.log(`  Bridge Token: ${bridgeToken}  <-- For Vercel Home Bridge`);
+    console.log('  Tunnel cmd:   npm run bridge  (auto HTTPS tunnel for Vercel)');
     console.log('=======================================================\n');
 
     try {

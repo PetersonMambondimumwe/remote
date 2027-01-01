@@ -258,3 +258,71 @@ test('Vercel Express entrypoint (src/server.js default export) handles / and /ap
     else process.env.VERCEL = prevVercel;
   }
 });
+
+test('Home Bridge enforces CORS and Bearer/WebSocket token auth for cross-origin Vercel requests', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hisense-bridge-test-'));
+  const storePath = path.join(tmpDir, 'config.json');
+  const { server, manager } = createRemoteServer({ port: 0, storePath, attachWebSocket: true });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const vercelOrigin = 'https://hisense-remote-demo.vercel.app';
+  const token = manager.store.getBridgeToken();
+  assert.ok(token.startsWith('hr_'));
+
+  try {
+    // 1. CORS preflight
+    const preflight = await fetch(`${baseUrl}/api/bridge/ping`, {
+      method: 'OPTIONS',
+      headers: { Origin: vercelOrigin },
+    });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get('access-control-allow-origin'), vercelOrigin);
+
+    // 2. Cross-origin request without token -> 401
+    const unauth = await fetch(`${baseUrl}/api/bridge/ping`, {
+      headers: { Origin: vercelOrigin },
+    });
+    assert.equal(unauth.status, 401);
+
+    // 3. Cross-origin request with wrong token -> 401
+    const wrong = await fetch(`${baseUrl}/api/bridge/ping`, {
+      headers: { Origin: vercelOrigin, Authorization: 'Bearer hr_wrongtoken' },
+    });
+    assert.equal(wrong.status, 401);
+
+    // 4. Cross-origin request with valid token -> 200
+    const authed = await fetch(`${baseUrl}/api/bridge/ping`, {
+      headers: { Origin: vercelOrigin, Authorization: `Bearer ${token}` },
+    });
+    assert.equal(authed.status, 200);
+    const pingData = await authed.json();
+    assert.equal(pingData.ok, true);
+    assert.equal(pingData.bridge, true);
+
+    // 5. Cross-origin WebSocket without token -> closed with 4401
+    const badWs = new WebSocket(`ws://127.0.0.1:${port}/ws`, {
+      headers: { Origin: vercelOrigin },
+    });
+    const badCloseCode = await new Promise((resolve) => {
+      badWs.once('close', (code) => resolve(code));
+    });
+    assert.equal(badCloseCode, 4401);
+
+    // 6. Cross-origin WebSocket with valid token -> receives snapshot
+    const goodWs = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${encodeURIComponent(token)}`, {
+      headers: { Origin: vercelOrigin },
+    });
+    const firstMsg = await new Promise((resolve, reject) => {
+      goodWs.once('message', (buf) => resolve(JSON.parse(buf.toString('utf8'))));
+      goodWs.once('error', reject);
+    });
+    assert.equal(firstMsg.type, 'snapshot');
+    goodWs.close();
+  } finally {
+    manager.shutdown();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

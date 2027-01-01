@@ -51,10 +51,21 @@ When started, the terminal prints your local Wi-Fi URL (for example `http://192.
 3. Enable **Mobile Device Connection / Remote Control** under `Settings → System` (if present on your model).
 4. **Note for newer VIDAA U4/U6+ firmware**: Some newer VIDAA models enforce mutual TLS (client certificates) on port `36669`. If your TV rejects the TLS handshake, you can paste your client certificate & private key PEM under **Advanced VIDAA TLS & Client Certificate Options** in the web UI, or place `client.crt` and `client.key` (or `rcm_certchain_pem.cer` and `rcm_pem_privkey.pkcs8`) inside the `certs/` directory.
 
-### For Android TV / Google TV Hisense TVs
-1. Turn your TV **ON** and make sure it is on the same Wi-Fi network (`Settings → Network & Internet` to view its IP address).
-2. Scan Wi-Fi or enter the TV IP address and click **Save & Connect TV**.
-3. A 6-character pairing code will appear on your TV screen — enter it in the web app to complete pairing.
+### For Android TV / Google TV Hisense TVs (and DStv Streama)
+1. Turn your TV or **DStv Streama** **ON** and make sure it is on the same Wi-Fi network (`Settings → Network & Internet` to view its IP address).
+2. Scan Wi-Fi or enter the IP address, choose **Android TV / Google TV** or **DStv Streama**, and click **Save & Connect TV**.
+3. A 6-character pairing code will appear on screen — enter it in the web app to complete pairing.
+
+### Using the DStv Remote Tab
+Open the **DStv** tab on the bottom dock to access authentic DStv Explora controls (**DStv** blue menu button, **TV Guide**, **Catch Up**, **Playlist**, **BoxOffice**, **PVR Rewind/Play/Pause/Stop/FF/REC**, direct 3-digit **Channel Jump**, and 1-tap South African channel presets like `101 M-Net`, `161 Mzansi Magic`, `201 SS Grandstand`, `202 SS PSL`, `203 SS Premier League`, `211 SS Rugby`, `403 eNCA`, `405 Newzroom Afrika`).
+
+Tap the **⚙** icon inside the **DStv** tab to choose your control mode:
+- **TV Passthrough (HDMI-CEC / DStv Stream App / Streama)**: Routes DStv commands and 3-digit channel tuning directly through your connected Hisense TV or DStv Streama, with 1-tap **Switch HDMI** and **Open App** buttons.
+- **Wi-Fi IR Blaster (DStv Explora / HD Decoder)**: Connects to a local Wi-Fi IR blaster (Tasmota IR or HTTP JSON webhook for ESPHome / BroadLink bridge) using DStv Explora IR codes.
+- **Demo DStv Explora**: Simulated DStv decoder for instant testing.
+
+### Hosting on Vercel (Cloud Preview)
+This repository includes `vercel.json` and `api/index.js` so it deploys cleanly on Vercel without `500 FUNCTION_INVOCATION_FAILED` errors. On Vercel, the app automatically runs in **Cloud Preview Mode** (Demo TV + Demo DStv work live). Because cloud servers cannot reach private home Wi-Fi IPs (`192.168.x.x`), run `npm start` on a PC, Mac, Linux machine, or Raspberry Pi on your home Wi-Fi to control your physical Hisense TV or DStv decoder.
 
 ---
 

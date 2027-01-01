@@ -139,6 +139,12 @@ export const DEFAULT_APPS = [
     vidaaPayload: { name: 'Disney+', urlType: 37, storeType: 0, url: 'disneyplus' },
   },
   {
+    id: 'dstv',
+    name: 'DStv',
+    androidLink: 'https://www.dstv.com',
+    vidaaPayload: { name: 'DStv', urlType: 37, storeType: 0, url: 'dstv' },
+  },
+  {
     id: 'showmax',
     name: 'Showmax',
     androidLink: 'https://www.showmax.com',

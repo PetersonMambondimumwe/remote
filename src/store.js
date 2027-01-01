@@ -1,24 +1,38 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
-const DATA_DIR = path.join(ROOT_DIR, 'data');
-const CONFIG_PATH = path.join(DATA_DIR, 'config.json');
+
+function getDefaultConfigPath() {
+  const dir = process.env.VERCEL
+    ? path.join(os.tmpdir(), 'hisense-remote-data')
+    : path.join(ROOT_DIR, 'data');
+  return path.join(dir, 'config.json');
+}
 
 function defaultConfig() {
   return {
     clientId: `HisenseWebRemote_${crypto.randomBytes(4).toString('hex')}`,
     activeTvId: null,
     tvs: [],
+    dstv: {
+      mode: 'tv_passthrough', // 'tv_passthrough' | 'ir_bridge' | 'demo'
+      tvInput: 'HDMI1',
+      irBridgeUrl: '',
+      irProtocol: 'tasmota', // 'tasmota' | 'webhook'
+      currentChannel: 101,
+    },
   };
 }
 
 export class ConfigStore {
-  constructor(filePath = CONFIG_PATH) {
-    this.filePath = filePath;
+  constructor(filePath) {
+    this._hasCustomPath = Boolean(filePath);
+    this.filePath = filePath || getDefaultConfigPath();
     this.data = this._load();
   }
 
@@ -26,24 +40,37 @@ export class ConfigStore {
     try {
       if (fs.existsSync(this.filePath)) {
         const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8'));
+        const defaults = defaultConfig();
         return {
-          ...defaultConfig(),
+          ...defaults,
           ...parsed,
           tvs: Array.isArray(parsed.tvs) ? parsed.tvs : [],
+          dstv: {
+            ...defaults.dstv,
+            ...(parsed.dstv && typeof parsed.dstv === 'object' ? parsed.dstv : {}),
+          },
         };
       }
     } catch {
-      // Fall back to fresh config if corrupt
+      // Fall back to fresh config if corrupt or unreadable
     }
     return defaultConfig();
   }
 
   _save() {
-    const dir = path.dirname(this.filePath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
+    try {
+      const targetPath =
+        process.env.VERCEL && !this._hasCustomPath
+          ? getDefaultConfigPath()
+          : this.filePath;
+      const dir = path.dirname(targetPath);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      fs.writeFileSync(targetPath, JSON.stringify(this.data, null, 2), 'utf8');
+    } catch {
+      // In read-only serverless environments, keep state in memory without crashing
     }
-    fs.writeFileSync(this.filePath, JSON.stringify(this.data, null, 2), 'utf8');
   }
 
   getClientId() {
@@ -52,6 +79,22 @@ export class ConfigStore {
       this._save();
     }
     return this.data.clientId;
+  }
+
+  getDstvConfig() {
+    return {
+      ...defaultConfig().dstv,
+      ...(this.data.dstv || {}),
+    };
+  }
+
+  updateDstvConfig(patch = {}) {
+    this.data.dstv = {
+      ...this.getDstvConfig(),
+      ...patch,
+    };
+    this._save();
+    return this.getDstvConfig();
   }
 
   listTvs() {
@@ -104,11 +147,19 @@ export class ConfigStore {
 
     const newTv = {
       id: tvInput.id || `tv_${crypto.randomBytes(5).toString('hex')}`,
-      name: tvInput.name || (tvInput.platform === 'demo' ? 'Hisense Demo TV' : `Hisense TV (${tvInput.ip})`),
+      name:
+        tvInput.name ||
+        (tvInput.platform === 'demo'
+          ? 'Hisense Demo TV'
+          : tvInput.platform === 'dstv_streama'
+            ? `DStv Streama (${tvInput.ip})`
+            : `Hisense TV (${tvInput.ip})`),
       ip: tvInput.ip || '127.0.0.1',
-      platform: tvInput.platform || 'vidaa', // 'vidaa' | 'androidtv' | 'demo'
+      platform: tvInput.platform || 'vidaa', // 'vidaa' | 'androidtv' | 'dstv_streama' | 'demo'
       mac: tvInput.mac || '',
-      port: tvInput.port || (tvInput.platform === 'androidtv' ? 6466 : 36669),
+      port:
+        tvInput.port ||
+        (tvInput.platform === 'androidtv' || tvInput.platform === 'dstv_streama' ? 6466 : 36669),
       tls: tvInput.tls ?? 'auto', // 'auto' | 'tls' | 'plain'
       vidaaClientId: tvInput.vidaaClientId || `${this.getClientId()}$normal`,
       vidaaUsername: tvInput.vidaaUsername || 'hisenseservice',

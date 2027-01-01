@@ -3,12 +3,14 @@ import { ConfigStore } from './store.js';
 import { VidaaDriver } from './drivers/vidaa.js';
 import { AndroidTvDriver } from './drivers/androidtv.js';
 import { DemoTvDriver } from './drivers/demo.js';
+import { DstvController } from './drivers/dstv.js';
 import { sendWakeOnLan, normalizeMac, lookupMacForIp } from './wol.js';
 import { probeHost } from './discovery.js';
 
 function createDriver(tvConfig) {
   switch (tvConfig.platform) {
     case 'androidtv':
+    case 'dstv_streama':
       return new AndroidTvDriver(tvConfig);
     case 'demo':
       return new DemoTvDriver(tvConfig);
@@ -24,6 +26,10 @@ export class TvManager extends EventEmitter {
     this.store = new ConfigStore(storePath);
     this.driver = null;
     this.activeTvId = this.store.getActiveTvId();
+    this.dstv = new DstvController(this.store, this);
+    this.dstv.on('state', () => {
+      this.emit('snapshot', this.getSnapshot());
+    });
   }
 
   async init() {
@@ -38,6 +44,7 @@ export class TvManager extends EventEmitter {
       tvs: this.store.listTvs(),
       activeTvId: this.activeTvId,
       activeTv: activeTv ? this.store._sanitizeForClient(activeTv) : null,
+      dstv: this.dstv.getState(),
       state: this.driver
         ? this.driver.getState()
         : {
@@ -69,7 +76,7 @@ export class TvManager extends EventEmitter {
       ip = ip || '127.0.0.1';
     } else {
       if (!ip) {
-        throw new Error('TV IP address is required');
+        throw new Error('Device IP address is required');
       }
       if (platform === 'auto') {
         const probe = await probeHost(ip, 1500);
@@ -95,7 +102,12 @@ export class TvManager extends EventEmitter {
       ip,
       platform,
       mac: finalMac,
-      port: input.port ? Number(input.port) : platform === 'androidtv' ? 6466 : 36669,
+      port:
+        input.port
+          ? Number(input.port)
+          : platform === 'androidtv' || platform === 'dstv_streama'
+            ? 6466
+            : 36669,
       tls: input.tls || 'auto',
       vidaaClientId: input.vidaaClientId?.trim() || undefined,
       vidaaCertPem: input.vidaaCertPem !== undefined ? input.vidaaCertPem : undefined,
@@ -119,7 +131,7 @@ export class TvManager extends EventEmitter {
   async connectTv(id) {
     const tv = this.store.getTv(id);
     if (!tv) {
-      throw new Error('Saved TV not found');
+      throw new Error('Saved device not found');
     }
 
     this._disposeDriver();
@@ -167,7 +179,7 @@ export class TvManager extends EventEmitter {
   }
 
   async submitPin(pin) {
-    if (!this.driver) throw new Error('No active TV connection');
+    if (!this.driver) throw new Error('No active device connection');
     await this.driver.submitPin(pin);
   }
 
@@ -194,6 +206,24 @@ export class TvManager extends EventEmitter {
   async sendText(text) {
     if (!this.driver) throw new Error('No TV connected.');
     await this.driver.sendText(text);
+  }
+
+  async sendDstvKey(key) {
+    await this.dstv.sendKey(key);
+  }
+
+  async tuneDstvChannel(channel) {
+    await this.dstv.tuneChannel(channel);
+  }
+
+  updateDstvConfig(patch) {
+    const state = this.dstv.updateConfig(patch);
+    this.emit('snapshot', this.getSnapshot());
+    return state;
+  }
+
+  async switchTvToDstv(target) {
+    await this.dstv.switchTvToDstv(target);
   }
 
   async wakeTv(id = this.activeTvId) {

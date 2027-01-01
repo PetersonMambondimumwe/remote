@@ -7,8 +7,10 @@ import { WebSocket } from 'ws';
 import { createMagicPacket, normalizeMac, parseMacFromArpOutput } from '../src/wol.js';
 import { computeBroadcast } from '../src/network.js';
 import { VIDAA_KEY_MAP, ANDROID_KEY_MAP } from '../src/drivers/keys.js';
+import { DSTV_KEY_TO_TV_KEY, DSTV_IR_CODES, buildIrBridgeRequest } from '../src/drivers/dstv.js';
 import { VidaaDriver } from '../src/drivers/vidaa.js';
 import { createRemoteServer } from '../src/server.js';
+import http from 'node:http';
 
 test('Wake-on-LAN normalizes MAC, parses ARP output, and generates valid 102-byte magic packet', () => {
   assert.equal(normalizeMac('aa-bb-cc-dd-ee-ff'), 'AA:BB:CC:DD:EE:FF');
@@ -153,7 +155,36 @@ test('Express + WebSocket bridge server end-to-end flow with Demo TV', async () 
 
     ws.close();
 
-    // 4. Delete TV
+    // 4. Test DStv remote channel tuning & keys via REST + WebSocket
+    const dstvCfgRes = await fetch(`${baseUrl}/api/dstv/config`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'tv_passthrough', tvInput: 'HDMI2' }),
+    });
+    assert.equal(dstvCfgRes.status, 200);
+    const dstvCfg = await dstvCfgRes.json();
+    assert.equal(dstvCfg.dstv.tvInput, 'HDMI2');
+
+    const tuneRes = await fetch(`${baseUrl}/api/command`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'dstv_channel', channel: 201 }),
+    });
+    assert.equal(tuneRes.status, 200);
+    const tuned = await tuneRes.json();
+    assert.equal(tuned.snapshot.dstv.currentChannel, 201);
+    assert.equal(tuned.snapshot.dstv.channelName, 'SS Grandstand');
+
+    const recRes = await fetch(`${baseUrl}/api/command`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'dstv_key', key: 'record' }),
+    });
+    assert.equal(recRes.status, 200);
+    const recData = await recRes.json();
+    assert.equal(recData.snapshot.dstv.pvrState, 'Recording');
+
+    // 5. Delete TV
     const delRes = await fetch(`${baseUrl}/api/tvs/${added.tv.id}`, { method: 'DELETE' });
     assert.equal(delRes.status, 200);
     const delData = await delRes.json();
@@ -163,5 +194,67 @@ test('Express + WebSocket bridge server end-to-end flow with Demo TV', async () 
     manager.shutdown();
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('all UI data-dstv-key buttons are mapped for both TV passthrough and IR bridge', () => {
+  const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const keys = [...html.matchAll(/data-dstv-key="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(keys.length >= 18, 'Expected DStv UI buttons with data-dstv-key');
+
+  for (const key of keys) {
+    assert.ok(DSTV_KEY_TO_TV_KEY[key], `Missing TV passthrough mapping for DStv key "${key}"`);
+    assert.ok(DSTV_IR_CODES[key], `Missing IR code mapping for DStv key "${key}"`);
+  }
+
+  const tasmotaReq = buildIrBridgeRequest('http://192.168.1.80/', 'tasmota', 'dstv_menu');
+  assert.equal(tasmotaReq.method, 'GET');
+  assert.ok(tasmotaReq.url.startsWith('http://192.168.1.80/cm?cmnd='));
+
+  const webhookReq = buildIrBridgeRequest('http://192.168.1.80/ir', 'webhook', 'record');
+  assert.equal(webhookReq.method, 'POST');
+  assert.equal(JSON.parse(webhookReq.body).device, 'dstv');
+  assert.equal(JSON.parse(webhookReq.body).key, 'record');
+});
+
+test('Vercel serverless entrypoint handles / and /api/* cleanly without 500 errors', async () => {
+  const prevVercel = process.env.VERCEL;
+  process.env.VERCEL = '1';
+  try {
+    const { default: vercelHandler } = await import(`../api/index.js?v=${Date.now()}`);
+    const srv = http.createServer(vercelHandler);
+    await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+    const { port } = srv.address();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      const homeRes = await fetch(`${baseUrl}/`);
+      assert.equal(homeRes.status, 200);
+      const html = await homeRes.text();
+      assert.ok(html.includes('HISENSE'));
+      assert.ok(html.includes('view-dstv'));
+
+      const infoRes = await fetch(`${baseUrl}/api/info`);
+      assert.equal(infoRes.status, 200);
+      const info = await infoRes.json();
+      assert.ok(info.snapshot.dstv);
+
+      const discRes = await fetch(`${baseUrl}/api/discover`, { method: 'POST' });
+      assert.equal(discRes.status, 200);
+
+      const cmdRes = await fetch(`${baseUrl}/api/command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'dstv_channel', channel: 203 }),
+      });
+      assert.equal(cmdRes.status, 200);
+      const cmdData = await cmdRes.json();
+      assert.equal(cmdData.snapshot.dstv.currentChannel, 203);
+    } finally {
+      await new Promise((resolve) => srv.close(resolve));
+    }
+  } finally {
+    if (prevVercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = prevVercel;
   }
 });

@@ -229,11 +229,136 @@
             <button type="button" class="app-key app-netflix" data-app="netflix" id="btn-app-netflix">NETFLIX</button>
             <button type="button" class="app-key app-youtube" data-app="youtube" id="btn-app-youtube">YouTube</button>
             <button type="button" class="app-key app-prime" data-app="prime" id="btn-app-prime">prime</button>
-            <button type="button" class="app-key app-disney" data-app="disney" id="btn-app-disney">Disney+</button>
+            <button type="button" class="app-key app-dstv" data-app="dstv" id="btn-app-dstv">DStv</button>
           </div>
         </section>
 
-        <!-- VIEW 2: TOUCHPAD & KEYBOARD -->
+        <!-- VIEW 2: DSTV REMOTE -->
+        <section class="remote-view" id="view-dstv" data-view="dstv">
+          <!-- DStv Decoder Status Strip -->
+          <div class="dstv-status-bar">
+            <div class="dstv-channel-info">
+              <span class="dstv-ch-pill" id="dstv-ch-number">CH 101</span>
+              <span class="dstv-ch-name" id="dstv-ch-name">M-Net</span>
+            </div>
+            <div class="dstv-status-right">
+              <span class="dstv-pvr-badge" id="dstv-pvr-state">Live TV</span>
+              <button type="button" class="dstv-gear-btn" id="btn-toggle-dstv-settings" title="DStv Connection Settings" aria-label="DStv settings">⚙</button>
+            </div>
+          </div>
+
+          <!-- Collapsible DStv Connection Settings -->
+          <form class="dstv-settings-drawer" id="dstv-settings-form" hidden>
+            <div class="dstv-settings-grid">
+              <div class="form-field">
+                <label for="dstv-mode-select" class="field-label">DStv Control Mode</label>
+                <select id="dstv-mode-select" class="text-input text-input-sm">
+                  <option value="tv_passthrough">TV Passthrough (HDMI-CEC / Streama)</option>
+                  <option value="ir_bridge">Wi-Fi IR Blaster (Explora / HD)</option>
+                  <option value="demo">Demo DStv Explora</option>
+                </select>
+              </div>
+              <div class="dstv-settings-row" id="dstv-tv-input-row">
+                <select id="dstv-tv-input-select" class="text-input text-input-sm" aria-label="DStv HDMI Input">
+                  <option value="HDMI1">HDMI 1</option>
+                  <option value="HDMI2">HDMI 2</option>
+                  <option value="HDMI3">HDMI 3</option>
+                  <option value="HDMI4">HDMI 4</option>
+                </select>
+                <button type="button" class="btn-secondary btn-compact" id="btn-dstv-switch-hdmi">Switch HDMI</button>
+                <button type="button" class="btn-ghost btn-compact" id="btn-dstv-open-app">Open App</button>
+              </div>
+              <div class="dstv-ir-fields" id="dstv-ir-fields" hidden>
+                <select id="dstv-ir-protocol" class="text-input text-input-sm" aria-label="IR Bridge Protocol">
+                  <option value="tasmota">Tasmota Wi-Fi IR Blaster</option>
+                  <option value="webhook">HTTP JSON Webhook (ESPHome / BroadLink)</option>
+                </select>
+                <input
+                  type="url"
+                  id="dstv-ir-url"
+                  class="text-input text-input-sm"
+                  placeholder="http://192.168.1.80"
+                />
+              </div>
+              <button type="submit" class="btn-primary btn-compact" id="btn-save-dstv-config">Save DStv Mode</button>
+            </div>
+          </form>
+
+          <!-- Signature DStv Explora Core Bar -->
+          <div class="dstv-hero-row" role="group" aria-label="DStv Menu and Guides">
+            <button type="button" class="key dstv-key" data-dstv-key="tv_guide" id="btn-dstv-guide">TV GUIDE</button>
+            <button type="button" class="key dstv-blue-btn" data-dstv-key="dstv_menu" id="btn-dstv-menu">DStv</button>
+            <button type="button" class="key dstv-key" data-dstv-key="catch_up" id="btn-dstv-catchup">CATCH UP</button>
+          </div>
+
+          <!-- Explora Feature Bar -->
+          <div class="dstv-util-row" role="group" aria-label="DStv Explora Shortcuts">
+            <button type="button" class="key dstv-mini-key" data-dstv-key="playlist" id="btn-dstv-playlist">PLAYLIST</button>
+            <button type="button" class="key dstv-mini-key" data-dstv-key="box_office" id="btn-dstv-boxoffice">BOXOFFICE</button>
+            <button type="button" class="key dstv-mini-key" data-dstv-key="search" id="btn-dstv-search">SEARCH</button>
+            <button type="button" class="key dstv-mini-key" data-dstv-key="live_tv" id="btn-dstv-livetv">LIVE TV</button>
+          </div>
+
+          <!-- DStv Navigation + Direct Channel Jump -->
+          <div class="dstv-nav-grid">
+            <div class="dstv-nav-pad" role="group" aria-label="DStv Directional Controls">
+              <button type="button" class="key dstv-nav-btn" data-dstv-key="back">BACK</button>
+              <button type="button" class="key dstv-nav-btn" data-dstv-key="up" aria-label="DStv Up">▲</button>
+              <button type="button" class="key dstv-nav-btn" data-dstv-key="info">INFO</button>
+              <button type="button" class="key dstv-nav-btn" data-dstv-key="left" aria-label="DStv Left">◀</button>
+              <button type="button" class="key dstv-nav-ok" data-dstv-key="ok" id="btn-dstv-ok">OK</button>
+              <button type="button" class="key dstv-nav-btn" data-dstv-key="right" aria-label="DStv Right">▶</button>
+              <button type="button" class="key dstv-nav-btn" data-dstv-key="alt_audio">AUDIO</button>
+              <button type="button" class="key dstv-nav-btn" data-dstv-key="down" aria-label="DStv Down">▼</button>
+              <button type="button" class="key dstv-nav-btn" data-dstv-key="exit">EXIT</button>
+            </div>
+
+            <div class="dstv-side-col">
+              <div class="dstv-ch-rocker" role="group" aria-label="DStv Channel Rocker">
+                <button type="button" class="rocker-btn" data-dstv-key="ch_up" id="btn-dstv-ch-up" aria-label="DStv Channel Up">▲</button>
+                <span class="rocker-label">CH</span>
+                <button type="button" class="rocker-btn" data-dstv-key="ch_down" id="btn-dstv-ch-down" aria-label="DStv Channel Down">▼</button>
+              </div>
+              <button type="button" class="key dstv-rec-btn" data-dstv-key="record" id="btn-dstv-record">
+                <span class="rec-dot" aria-hidden="true"></span>REC
+              </button>
+            </div>
+          </div>
+
+          <!-- Explora PVR Transport -->
+          <div class="dstv-pvr-row" role="group" aria-label="DStv PVR Playback">
+            <button type="button" class="key key-media" data-dstv-key="rewind" aria-label="Rewind">
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M11 18V6l-8.5 6 8.5 6zm.5-6 8.5 6V6l-8.5 6z"/></svg>
+            </button>
+            <button type="button" class="key key-media key-media-primary" data-dstv-key="play_pause" id="btn-dstv-play-pause" aria-label="Play or Pause">
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5l9 7-9 7V5zm10 0h2.5v14H16V5z"/></svg>
+            </button>
+            <button type="button" class="key key-media" data-dstv-key="stop" aria-label="Stop">
+              <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
+            </button>
+            <button type="button" class="key key-media" data-dstv-key="fast_forward" aria-label="Fast Forward">
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 18l8.5-6L4 6v12zm9-12v12l8.5-6L13 6z"/></svg>
+            </button>
+          </div>
+
+          <!-- Direct Channel Jump + SA Quick Channels -->
+          <form class="dstv-tune-row" id="dstv-tune-form">
+            <input
+              type="number"
+              id="dstv-channel-input"
+              class="text-input text-input-sm"
+              placeholder="Channel # (e.g. 201)"
+              min="100"
+              max="999"
+              inputmode="numeric"
+            />
+            <button type="submit" class="btn-primary btn-compact" id="btn-dstv-tune">Tune</button>
+          </form>
+
+          <div class="dstv-presets-grid" id="dstv-presets-grid" role="group" aria-label="Quick DStv Channels"></div>
+        </section>
+
+        <!-- VIEW 3: TOUCHPAD & KEYBOARD -->
         <section class="remote-view" id="view-touchpad" data-view="touchpad">
           <div class="touchpad-surface" id="touchpad-surface" tabindex="0" aria-label="Swipe to navigate, tap to select, two-finger tap for back">
             <div class="touchpad-crosshair" aria-hidden="true"></div>
@@ -266,7 +391,7 @@
           </form>
         </section>
 
-        <!-- VIEW 3: KEYPAD, SOURCES & APPS -->
+        <!-- VIEW 4: KEYPAD, SOURCES & APPS -->
         <section class="remote-view" id="view-keypad" data-view="keypad">
           <div class="numpad-grid" role="group" aria-label="Number Keypad">
             <button type="button" class="key key-num" data-key="1">1</button>
@@ -302,9 +427,10 @@
         </section>
 
         <!-- Bottom Ergonomic Mode Switcher -->
-        <nav class="mode-dock" aria-label="Remote Mode">
-          <button type="button" class="mode-tab active" data-target="remote" id="tab-remote">Remote</button>
-          <button type="button" class="mode-tab" data-target="touchpad" id="tab-touchpad">Touchpad</button>
+        <nav class="mode-dock mode-dock-4" aria-label="Remote Mode">
+          <button type="button" class="mode-tab active" data-target="remote" id="tab-remote">TV</button>
+          <button type="button" class="mode-tab" data-target="dstv" id="tab-dstv">DStv</button>
+          <button type="button" class="mode-tab" data-target="touchpad" id="tab-touchpad">Touch</button>
           <button type="button" class="mode-tab" data-target="keypad" id="tab-keypad">Keypad</button>
         </nav>
       </div>
@@ -312,11 +438,16 @@
 
     <!-- Desktop Companion Column: Wi-Fi Setup & Phone QR -->
     <aside class="companion-panel" aria-label="Wi-Fi TV Connection Panel">
+      <div class="panel-card cloud-banner" id="cloud-preview-banner" hidden>
+        <h2>Cloud Preview Mode (Vercel)</h2>
+        <p class="muted-text">Demo TV &amp; Demo DStv work live right here. To control your physical Hisense TV or DStv device on your home Wi-Fi, run <code>npm start</code> on a computer on the same Wi-Fi.</p>
+      </div>
+
       <div class="panel-card">
         <div class="panel-card-header">
           <div>
-            <h2>Same Wi-Fi TVs</h2>
-            <p class="muted-text">Auto-detects Hisense VIDAA OS &amp; Android / Google TV</p>
+            <h2>Same Wi-Fi Devices</h2>
+            <p class="muted-text">Hisense VIDAA OS, Android / Google TV &amp; DStv Streama</p>
           </div>
           <button type="button" class="btn-secondary btn-compact" id="desktop-scan-btn">Scan Wi-Fi</button>
         </div>
@@ -324,7 +455,7 @@
         <div id="desktop-saved-list" class="tv-list"></div>
 
         <div class="panel-actions-row">
-          <button type="button" class="btn-primary" id="desktop-add-tv-btn">+ Add TV by IP</button>
+          <button type="button" class="btn-primary" id="desktop-add-tv-btn">+ Add Device IP</button>
           <button type="button" class="btn-ghost" id="desktop-demo-btn">Try Demo TV</button>
         </div>
       </div>
@@ -349,7 +480,7 @@
   <div class="modal-backdrop" id="modal-tvs" hidden>
     <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="modal-tvs-title">
       <div class="modal-header">
-        <h2 id="modal-tvs-title">Connect Hisense TV</h2>
+        <h2 id="modal-tvs-title">Connect TV or DStv</h2>
         <button type="button" class="modal-close" data-close-modal="modal-tvs" aria-label="Close">✕</button>
       </div>
 
@@ -357,7 +488,7 @@
         <!-- Saved TVs -->
         <div class="sheet-section">
           <div class="section-row">
-            <h3>Saved TVs</h3>
+            <h3>Saved Devices</h3>
             <button type="button" class="btn-ghost btn-compact" id="modal-demo-btn">Launch Demo TV</button>
           </div>
           <div id="modal-saved-list" class="tv-list"></div>
@@ -370,7 +501,7 @@
             <button type="button" class="btn-secondary btn-compact" id="btn-scan-wifi">Scan Wi-Fi</button>
           </div>
           <div id="discovered-list" class="tv-list">
-            <p class="empty-note">Make sure your Hisense TV is powered ON and on the same Wi-Fi network, then tap Scan Wi-Fi.</p>
+            <p class="empty-note">Make sure your Hisense TV or DStv Streama is powered ON and on the same Wi-Fi network, then tap Scan Wi-Fi.</p>
           </div>
         </div>
 
@@ -380,7 +511,7 @@
           <input type="hidden" id="input-tv-id" value="" />
           <div class="form-grid">
             <div class="form-field">
-              <label for="input-tv-ip" class="field-label">TV IP Address</label>
+              <label for="input-tv-ip" class="field-label">Device IP Address</label>
               <div class="input-with-btn">
                 <input type="text" id="input-tv-ip" class="text-input" placeholder="e.g. 192.168.1.50" required />
                 <button type="button" class="btn-secondary btn-compact" id="btn-probe-ip">Detect</button>
@@ -389,16 +520,17 @@
             </div>
 
             <div class="form-field">
-              <label for="input-tv-name" class="field-label">TV Name (optional)</label>
+              <label for="input-tv-name" class="field-label">Device Name (optional)</label>
               <input type="text" id="input-tv-name" class="text-input" placeholder="Living Room Hisense" />
             </div>
 
             <div class="form-field">
-              <label for="input-tv-platform" class="field-label">TV Operating System</label>
+              <label for="input-tv-platform" class="field-label">Device Type / OS</label>
               <select id="input-tv-platform" class="text-input">
                 <option value="auto">Auto-Detect (VIDAA or Android/Google TV)</option>
                 <option value="vidaa">Hisense VIDAA OS (MQTT :36669)</option>
                 <option value="androidtv">Android TV / Google TV (:6466)</option>
+                <option value="dstv_streama">DStv Streama / Android TV Box (:6466)</option>
               </select>
             </div>
 

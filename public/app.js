@@ -38,10 +38,25 @@ const els = {
   touchpadFeedback: document.getElementById('touchpad-feedback'),
   tvKeyboardForm: document.getElementById('tv-keyboard-form'),
   tvTextInput: document.getElementById('tv-text-input'),
+  cloudBanner: document.getElementById('cloud-preview-banner'),
+  dstvChNumber: document.getElementById('dstv-ch-number'),
+  dstvChName: document.getElementById('dstv-ch-name'),
+  dstvPvrState: document.getElementById('dstv-pvr-state'),
+  dstvPresetsGrid: document.getElementById('dstv-presets-grid'),
+  dstvSettingsForm: document.getElementById('dstv-settings-form'),
+  dstvModeSelect: document.getElementById('dstv-mode-select'),
+  dstvTvInputRow: document.getElementById('dstv-tv-input-row'),
+  dstvTvInputSelect: document.getElementById('dstv-tv-input-select'),
+  dstvIrFields: document.getElementById('dstv-ir-fields'),
+  dstvIrProtocol: document.getElementById('dstv-ir-protocol'),
+  dstvIrUrl: document.getElementById('dstv-ir-url'),
+  dstvTuneForm: document.getElementById('dstv-tune-form'),
+  dstvChannelInput: document.getElementById('dstv-channel-input'),
 };
 
 let ws = null;
 let wsConnected = false;
+let isCloudHosted = false;
 let currentSnapshot = null;
 let alertTimer = null;
 let sliderDragging = false;
@@ -88,7 +103,7 @@ async function api(url, options = {}) {
 
 function sendCommand(payload) {
   haptic(10);
-  if (ws && wsConnected && ws.readyState === WebSocket.OPEN) {
+  if (!isCloudHosted && ws && wsConnected && ws.readyState === WebSocket.OPEN) {
     const id = ++cmdSeq;
     ws.send(JSON.stringify({ id, ...payload }));
     return Promise.resolve();
@@ -104,6 +119,7 @@ function sendCommand(payload) {
 }
 
 function connectWebSocket() {
+  if (isCloudHosted) return;
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   ws = new WebSocket(`${proto}//${location.host}/ws`);
 
@@ -128,7 +144,9 @@ function connectWebSocket() {
 
   ws.addEventListener('close', () => {
     wsConnected = false;
-    setTimeout(connectWebSocket, 2000);
+    if (!isCloudHosted) {
+      setTimeout(connectWebSocket, 2000);
+    }
   });
 }
 
@@ -163,9 +181,11 @@ function applySnapshot(snapshot) {
     const platLabel =
       tv.platform === 'androidtv'
         ? 'ANDROID TV'
-        : tv.platform === 'demo'
-          ? 'DEMO TV'
-          : 'VIDAA OS';
+        : tv.platform === 'dstv_streama'
+          ? 'DSTV STREAMA'
+          : tv.platform === 'demo'
+            ? 'DEMO TV'
+            : 'VIDAA OS';
     els.telemetryPlatform.textContent = st.connected
       ? st.powered === false
         ? `${platLabel} · SLEEP`
@@ -200,8 +220,49 @@ function applySnapshot(snapshot) {
     closeModal('modal-pin');
   }
 
+  if (snapshot.dstv) {
+    renderDstvState(snapshot.dstv);
+  }
   renderSourcesAndApps(st);
   renderSavedLists(snapshot);
+}
+
+function renderDstvState(dstv) {
+  els.dstvChNumber.textContent = `CH ${dstv.currentChannel || 101}`;
+  els.dstvChName.textContent = dstv.channelName || `Channel ${dstv.currentChannel || 101}`;
+  const badgeText =
+    dstv.activeScreen && dstv.activeScreen !== 'Live TV'
+      ? dstv.activeScreen
+      : dstv.pvrState || 'Live TV';
+  els.dstvPvrState.textContent = badgeText;
+  els.dstvPvrState.classList.toggle('is-recording', dstv.pvrState === 'Recording');
+
+  if (els.dstvSettingsForm.hidden) {
+    els.dstvModeSelect.value = dstv.mode || 'tv_passthrough';
+    els.dstvTvInputSelect.value = dstv.tvInput || 'HDMI1';
+    els.dstvIrProtocol.value = dstv.irProtocol || 'tasmota';
+    els.dstvIrUrl.value = dstv.irBridgeUrl || '';
+    syncDstvSettingsVisibility();
+  }
+
+  const channels = dstv.channels || [];
+  els.dstvPresetsGrid.innerHTML = '';
+  for (const ch of channels.slice(0, 9)) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `dstv-preset-chip ${Number(dstv.currentChannel) === ch.number ? 'active' : ''}`;
+    btn.innerHTML = `<span class="dstv-preset-num">${ch.number}</span><span class="dstv-preset-label">${ch.name}</span>`;
+    btn.addEventListener('click', () => {
+      sendCommand({ type: 'dstv_channel', channel: ch.number });
+    });
+    els.dstvPresetsGrid.appendChild(btn);
+  }
+}
+
+function syncDstvSettingsVisibility() {
+  const mode = els.dstvModeSelect.value;
+  els.dstvTvInputRow.hidden = mode !== 'tv_passthrough';
+  els.dstvIrFields.hidden = mode !== 'ir_bridge';
 }
 
 function renderSourcesAndApps(st) {
@@ -236,6 +297,7 @@ function renderSourcesAndApps(st) {
         { id: 'youtube', name: 'YouTube' },
         { id: 'prime', name: 'Prime Video' },
         { id: 'disney', name: 'Disney+' },
+        { id: 'dstv', name: 'DStv' },
         { id: 'showmax', name: 'Showmax' },
         { id: 'spotify', name: 'Spotify' },
       ];
@@ -261,7 +323,7 @@ function renderSavedLists(snapshot) {
     if (!snapshot.tvs || snapshot.tvs.length === 0) {
       const p = document.createElement('p');
       p.className = 'empty-note';
-      p.textContent = 'No TVs saved yet. Scan your Wi-Fi, add your Hisense TV IP, or try Demo TV.';
+      p.textContent = 'No devices saved yet. Scan your Wi-Fi, add your Hisense TV or DStv Streama IP, or try Demo TV.';
       container.appendChild(p);
       continue;
     }
@@ -280,7 +342,14 @@ function renderSavedLists(snapshot) {
 
       const metaEl = document.createElement('div');
       metaEl.className = 'tv-item-meta';
-      const plat = tv.platform === 'androidtv' ? 'Android/Google TV' : tv.platform === 'demo' ? 'Demo' : 'VIDAA OS';
+      const plat =
+        tv.platform === 'androidtv'
+          ? 'Android/Google TV'
+          : tv.platform === 'dstv_streama'
+            ? 'DStv Streama'
+            : tv.platform === 'demo'
+              ? 'Demo'
+              : 'VIDAA OS';
       const wolTag = tv.platform !== 'demo' ? (tv.mac ? ' · WoL ready' : ' · No MAC') : '';
       metaEl.textContent = `${plat} · ${tv.ip}${wolTag}${isConnected ? ' · Connected' : ''}`;
       info.append(nameEl, metaEl);
@@ -323,7 +392,7 @@ function renderSavedLists(snapshot) {
       delBtn.type = 'button';
       delBtn.className = 'btn-danger btn-compact';
       delBtn.textContent = '✕';
-      delBtn.title = 'Remove TV';
+      delBtn.title = 'Remove device';
       delBtn.addEventListener('click', async () => {
         try {
           const res = await api(`/api/tvs/${encodeURIComponent(tv.id)}`, { method: 'DELETE' });
@@ -343,6 +412,10 @@ function renderSavedLists(snapshot) {
 async function loadServerInfo() {
   try {
     const info = await api('/api/info');
+    isCloudHosted = Boolean(info.isCloudHosted);
+    if (els.cloudBanner) {
+      els.cloudBanner.hidden = !isCloudHosted;
+    }
     els.desktopLanUrl.textContent = info.lanUrl;
     els.modalLanUrl.textContent = info.lanUrl;
     if (info.qrDataUrl) {
@@ -351,6 +424,9 @@ async function loadServerInfo() {
     }
     if (info.snapshot) {
       applySnapshot(info.snapshot);
+    }
+    if (!isCloudHosted) {
+      connectWebSocket();
     }
   } catch (err) {
     showAlert(`Server connection error: ${err.message}`);
@@ -826,11 +902,85 @@ function bindModalsAndForms() {
   });
 }
 
+function bindDstvControls() {
+  document.querySelectorAll('[data-dstv-key]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.dstvKey;
+      sendCommand({ type: 'dstv_key', key });
+    });
+  });
+
+  document.getElementById('btn-toggle-dstv-settings').addEventListener('click', () => {
+    els.dstvSettingsForm.hidden = !els.dstvSettingsForm.hidden;
+    syncDstvSettingsVisibility();
+  });
+
+  els.dstvModeSelect.addEventListener('change', syncDstvSettingsVisibility);
+
+  els.dstvSettingsForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const res = await api('/api/dstv/config', {
+        method: 'POST',
+        body: JSON.stringify({
+          mode: els.dstvModeSelect.value,
+          tvInput: els.dstvTvInputSelect.value,
+          irProtocol: els.dstvIrProtocol.value,
+          irBridgeUrl: els.dstvIrUrl.value.trim(),
+        }),
+      });
+      if (res.snapshot) applySnapshot(res.snapshot);
+      els.dstvSettingsForm.hidden = true;
+      showAlert(`DStv mode updated (${els.dstvModeSelect.options[els.dstvModeSelect.selectedIndex].text})`, 'info', 2500);
+    } catch (err) {
+      showAlert(err.message);
+    }
+  });
+
+  document.getElementById('btn-dstv-switch-hdmi').addEventListener('click', async () => {
+    try {
+      await api('/api/dstv/config', {
+        method: 'POST',
+        body: JSON.stringify({ tvInput: els.dstvTvInputSelect.value }),
+      });
+      const res = await api('/api/dstv/switch', {
+        method: 'POST',
+        body: JSON.stringify({ target: 'input' }),
+      });
+      if (res.snapshot) applySnapshot(res.snapshot);
+      showAlert(`Switched TV to ${els.dstvTvInputSelect.value} (DStv)`, 'info', 2500);
+    } catch (err) {
+      showAlert(err.message);
+    }
+  });
+
+  document.getElementById('btn-dstv-open-app').addEventListener('click', async () => {
+    try {
+      const res = await api('/api/dstv/switch', {
+        method: 'POST',
+        body: JSON.stringify({ target: 'app' }),
+      });
+      if (res.snapshot) applySnapshot(res.snapshot);
+      showAlert('Launching DStv app on TV...', 'info', 2500);
+    } catch (err) {
+      showAlert(err.message);
+    }
+  });
+
+  els.dstvTuneForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const channel = els.dstvChannelInput.value.trim();
+    if (!channel) return;
+    sendCommand({ type: 'dstv_channel', channel: Number(channel) });
+    els.dstvChannelInput.value = '';
+  });
+}
+
 // Init
 bindRemoteButtons();
+bindDstvControls();
 bindModeTabs();
 bindTouchpad();
 bindKeyboardShortcuts();
 bindModalsAndForms();
-connectWebSocket();
 loadServerInfo();
